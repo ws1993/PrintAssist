@@ -124,10 +124,17 @@ fn print_item_windows(
     let printer = item.settings.printer_name.as_str();
     let copies = item.settings.copies.max(1);
     let sides = resolve_print_sides(&item.settings.sides_mode, &item.settings.flip_mode);
+    let paper_source = item.settings.paper_source;
 
     match kind {
         DocumentKind::Image => {
-            crate::documents::image_print::print_image_to_printer(path, printer, copies, sides)
+            crate::documents::image_print::print_image_to_printer(
+                path,
+                printer,
+                copies,
+                sides,
+                paper_source,
+            )
         }
 
         DocumentKind::Pdf => {
@@ -138,13 +145,13 @@ fn print_item_windows(
             } else {
                 path.to_path_buf()
             };
-            print_pdf_preserving_orientation(&pdf_path, printer, copies, sides)
+            print_pdf_preserving_orientation(&pdf_path, printer, copies, sides, paper_source)
         }
 
         DocumentKind::Word => {
             // COM PrintOut cannot request duplex; duplex jobs must go through
             // the PDF path where the DEVMODE dmDuplex field is applied.
-            if sides != PrintSides::Simplex {
+            if sides != PrintSides::Simplex || paper_source.is_some() {
                 return fallback_office_via_pdf(
                     item,
                     path,
@@ -152,7 +159,7 @@ fn print_item_windows(
                     custom_range,
                     temporary_paths,
                     sides,
-                    "Word 双面打印需要 PDF 路径",
+                    "Word 双面或纸盒打印需要 PDF 路径",
                 );
             }
             // Word COM PrintOut honors section PageSetup orientation.
@@ -181,12 +188,12 @@ fn print_item_windows(
         }
 
         DocumentKind::Excel | DocumentKind::PowerPoint => {
-            if custom_range || sides != PrintSides::Simplex {
+            if custom_range || sides != PrintSides::Simplex || paper_source.is_some() {
                 // Custom ranges and duplex both require the PDF path.
                 let reason = if custom_range {
                     "自定义页码"
                 } else {
-                    "Excel/PPT 双面打印需要 PDF 路径"
+                    "Excel/PPT 双面或纸盒打印需要 PDF 路径"
                 };
                 return fallback_office_via_pdf(
                     item,
@@ -218,7 +225,13 @@ fn print_item_windows(
         DocumentKind::Text => {
             // Text still uses association printto; the DEVMODE is owned by the
             // association handler, so duplex cannot be enforced here.
-            print_file_to_printer(path, printer, copies)
+            match item.settings.paper_source {
+                // printto 的 DEVMODE 归关联程序，无法保证纸盒生效。
+                Some(_) => Err(
+                    "文本文件由系统关联程序打印，无法指定纸盒；请选择 PDF 路径或改回自动".to_string(),
+                ),
+                None => print_file_to_printer(path, printer, copies),
+            }
         }
 
         DocumentKind::Unknown => Err("不支持的文件类型".to_string()),
@@ -234,8 +247,9 @@ fn print_pdf_preserving_orientation(
     printer: &str,
     copies: u32,
     sides: PrintSides,
+    paper_source: Option<u16>,
 ) -> Result<(), String> {
-    crate::documents::pdf_print::print_pdf_to_printer(pdf_path, printer, copies, sides)
+    crate::documents::pdf_print::print_pdf_to_printer(pdf_path, printer, copies, sides, paper_source)
 }
 
 #[cfg(windows)]
@@ -249,6 +263,7 @@ fn fallback_office_via_pdf(
     prior_error: &str,
 ) -> Result<(), String> {
     let printer = item.settings.printer_name.as_str();
+    let paper_source = item.settings.paper_source;
     let copies = item.settings.copies.max(1);
 
     let pdf_path = match convert_office_to_pdf(path, kind) {
@@ -295,7 +310,7 @@ fn fallback_office_via_pdf(
         pdf_path
     };
 
-    print_pdf_preserving_orientation(&pdf_path, printer, copies, sides)
+    print_pdf_preserving_orientation(&pdf_path, printer, copies, sides, paper_source)
 }
 
 fn validate_printer_capabilities(item: &PrintQueueItemPayload) -> Result<(), String> {
@@ -326,6 +341,16 @@ fn validate_printer_capabilities(item: &PrintQueueItemPayload) -> Result<(), Str
         && printer.duplex.support == crate::contracts::CapabilitySupport::Unsupported
     {
         return Err("当前打印机不支持双面，已阻止静默降级".to_string());
+    }
+
+    if let Some(code) = item.settings.paper_source {
+        if !printer
+            .paper_sources
+            .iter()
+            .any(|source| source.code == code)
+        {
+            return Err(format!("当前打印机没有编号 {code} 的纸盒，请重新选择"));
+        }
     }
 
     Ok(())

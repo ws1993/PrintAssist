@@ -39,6 +39,7 @@ pub fn print_pdf_to_printer(
     printer_name: &str,
     copies: u32,
     sides: crate::documents::PrintSides,
+    paper_source: Option<u16>,
 ) -> Result<(), String> {
     if !file_path.exists() {
         return Err(format!("文件不存在：{}", file_path.display()));
@@ -53,7 +54,7 @@ pub fn print_pdf_to_printer(
     if pages.is_empty() {
         return Err("PDF 渲染后没有页面".to_string());
     }
-    print_decoded_pages(&pages, printer_name, copies, sides)
+    print_decoded_pages(&pages, printer_name, copies, sides, paper_source)
 }
 
 /// Render each PDF page in-process to a print-quality BGRA bitmap.
@@ -307,6 +308,7 @@ mod tests {
             "Microsoft Print to PDF",
             1,
             crate::documents::PrintSides::Simplex,
+            None,
         );
         assert!(result.is_err());
     }

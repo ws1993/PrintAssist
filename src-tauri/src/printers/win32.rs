@@ -10,10 +10,13 @@ use windows::Win32::Graphics::Printing::{
     PRINTER_STATUS_PAPER_OUT, PRINTER_STATUS_PAPER_PROBLEM, PRINTER_STATUS_SERVER_OFFLINE,
     PRINTER_STATUS_SERVER_UNKNOWN, PRINTER_STATUS_USER_INTERVENTION,
 };
-use windows::Win32::Storage::Xps::{DeviceCapabilitiesW, DC_COLORDEVICE, DC_DUPLEX};
+use windows::Win32::Storage::Xps::{
+    DeviceCapabilitiesW, DC_BINNAMES, DC_BINS, DC_COLORDEVICE, DC_DUPLEX,
+};
 
 use crate::contracts::{
-    CapabilitySource, CapabilitySupport, PrinterCapability, PrinterOperationalState, SystemPrinter,
+    CapabilitySource, CapabilitySupport, PaperSource, PrinterCapability,
+    PrinterOperationalState, SystemPrinter,
 };
 
 const ENUMERATION_FLAGS: u32 = PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS;
@@ -150,6 +153,10 @@ fn build_system_printer(
         DC_DUPLEX,
         "duplex",
     );
+    let paper_source_result = query_paper_sources(
+        &printer_record.name,
+        printer_record.port_name.as_deref(),
+    );
 
     let mut capability_errors = Vec::new();
     if let Some(detail) = color.detail.clone() {
@@ -158,6 +165,13 @@ fn build_system_printer(
     if let Some(detail) = duplex.detail.clone() {
         capability_errors.push(detail);
     }
+    let paper_sources = match paper_source_result {
+        Ok(sources) => sources,
+        Err(detail) => {
+            capability_errors.push(detail);
+            Vec::new()
+        }
+    };
 
     SystemPrinter {
         is_default: default_printer_name
@@ -169,6 +183,7 @@ fn build_system_printer(
         port_name: printer_record.port_name,
         color,
         duplex,
+        paper_sources,
         error: (!capability_errors.is_empty()).then(|| capability_errors.join("; ")),
     }
 }
@@ -219,6 +234,96 @@ fn query_boolean_capability(
             }
         }
     }
+}
+
+/// 每个纸盒名称占用的固定宽字符数，由 Win32 `DC_BINNAMES` 约定。
+const BIN_NAME_CHARACTERS: usize = 24;
+
+/// 读取驱动报告的进纸盒编号与本地化名称。
+///
+/// `DC_BINS` 返回 DEVMODE `dmDefaultSource` 使用的编号，`DC_BINNAMES`
+/// 按同样顺序返回名称。名称必须原样使用驱动文本：不同驱动命名各异，
+/// 不能拿 `DMBIN_*` 常量反查替代。
+fn query_paper_sources(
+    printer_name: &str,
+    port_name: Option<&str>,
+) -> Result<Vec<PaperSource>, String> {
+    let printer_name_wide = null_terminated_wide(printer_name);
+    let port_name_wide = port_name.map(null_terminated_wide);
+    let port_pointer = port_name_wide
+        .as_ref()
+        .map(|wide_name| PCWSTR(wide_name.as_ptr()))
+        .unwrap_or(PCWSTR::null());
+
+    let bin_count = unsafe {
+        DeviceCapabilitiesW(
+            PCWSTR(printer_name_wide.as_ptr()),
+            port_pointer,
+            DC_BINS,
+            PWSTR::null(),
+            None,
+        )
+    };
+    if bin_count < 0 {
+        let win32_error = unsafe { GetLastError() };
+        return Err(format!(
+            "paper source query failed with Win32 error {}",
+            win32_error.0
+        ));
+    }
+    if bin_count == 0 {
+        return Ok(Vec::new());
+    }
+
+    let mut bin_codes = vec![0_u16; bin_count as usize];
+    let filled = unsafe {
+        DeviceCapabilitiesW(
+            PCWSTR(printer_name_wide.as_ptr()),
+            port_pointer,
+            DC_BINS,
+            PWSTR(bin_codes.as_mut_ptr()),
+            None,
+        )
+    };
+    if filled <= 0 {
+        let win32_error = unsafe { GetLastError() };
+        return Err(format!(
+            "paper source code query failed with Win32 error {}",
+            win32_error.0
+        ));
+    }
+    bin_codes.truncate(filled as usize);
+
+    let mut name_buffer = vec![0_u16; bin_codes.len() * BIN_NAME_CHARACTERS];
+    let named = unsafe {
+        DeviceCapabilitiesW(
+            PCWSTR(printer_name_wide.as_ptr()),
+            port_pointer,
+            DC_BINNAMES,
+            PWSTR(name_buffer.as_mut_ptr()),
+            None,
+        )
+    };
+    if named <= 0 {
+        let win32_error = unsafe { GetLastError() };
+        return Err(format!(
+            "paper source name query failed with Win32 error {}",
+            win32_error.0
+        ));
+    }
+
+    Ok(bin_codes
+        .into_iter()
+        .enumerate()
+        .map(|(index, code)| {
+            let offset = index * BIN_NAME_CHARACTERS;
+            let slot = &name_buffer[offset..offset + BIN_NAME_CHARACTERS];
+            PaperSource {
+                code,
+                name: wide_slice_to_string(slot),
+            }
+        })
+        .collect())
 }
 
 fn operational_state_from_status(status_code: u32) -> PrinterOperationalState {

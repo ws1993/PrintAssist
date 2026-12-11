@@ -34,6 +34,17 @@ pub struct PrinterCapability {
     pub detail: Option<String>,
 }
 
+/// 驱动报告的一个进纸盒。
+///
+/// `code` 是 DEVMODE `dmDefaultSource` 使用的 DMBIN 编号，
+/// `name` 是驱动返回的本地化名称，两者按顺序一一对应。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaperSource {
+    pub code: u16,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemPrinter {
@@ -44,6 +55,8 @@ pub struct SystemPrinter {
     pub status_code: u32,
     pub color: PrinterCapability,
     pub duplex: PrinterCapability,
+    /// 驱动报告的进纸盒列表；驱动不上报时为空。
+    pub paper_sources: Vec<PaperSource>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -58,6 +71,8 @@ pub struct ResolvedPrintSettingsPayload {
     pub copies: u32,
     pub page_range_mode: String,
     pub page_range_expression: String,
+    /// 选中的纸盒编号（DMBIN）；None 表示不干预，沿用驱动默认。
+    pub paper_source: Option<u16>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,6 +159,7 @@ mod tests {
                 source: CapabilitySource::Unavailable,
                 detail: Some("driver query failed".to_string()),
             },
+            paper_sources: Vec::new(),
             error: None,
         };
 
@@ -153,6 +169,7 @@ mod tests {
         assert_eq!(value["isDefault"], true);
         assert_eq!(value["color"]["support"], "supported");
         assert_eq!(value["duplex"]["support"], "unknown");
+        assert_eq!(value["paperSources"], serde_json::json!([]));
         assert!(value.get("error").is_none());
     }
 }
