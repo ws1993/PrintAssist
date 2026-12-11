@@ -518,7 +518,10 @@ mod tests {
         assert_ne!(
             original,
             SourceFingerprint {
-                modified: modified + Duration::from_nanos(1),
+                // Windows 的 SystemTime 内部以 FILETIME（100ns）为最小单位，
+                // 1ns 的增量会被截断成与 modified 完全相同，使这条断言恒定失败。
+                // 用毫秒级增量，才能在不同平台的时钟精度上稳定成立。
+                modified: modified + Duration::from_millis(1),
                 ..original.clone()
             }
         );
