@@ -10,22 +10,27 @@ export interface PagePreviewModalProps {
   pdfPath: string;
   pageCount: number;
   pageNumber: number;
-  selected: boolean;
+  /** 模态框标题前缀（通常是文件名），省略时只显示页码。 */
+  title?: string;
+  /** 只读取预览（如列表页快捷预览）时省略，则不渲染勾选按钮。 */
+  selected?: boolean;
   onClose: () => void;
   onPageChange: (pageNumber: number) => void;
-  onTogglePage: (pageNumber: number) => void;
+  onTogglePage?: (pageNumber: number) => void;
 }
 
 export function PagePreviewModal({
   pdfPath,
   pageCount,
   pageNumber,
-  selected,
+  title,
+  selected = false,
   onClose,
   onPageChange,
   onTogglePage,
 }: PagePreviewModalProps) {
   const [zoom, setZoom] = useState(100);
+  const pageLabel = `第 ${pageNumber} / ${pageCount} 页`;
   const { getSnapshot, loadPage, retryPage, releasePage } = usePageImageLoader(
     pdfPath,
     LARGE_PREVIEW_MAX_EDGE,
@@ -53,7 +58,7 @@ export function PagePreviewModal({
   return (
     <Modal
       className="page-preview-modal"
-      title={`第 ${pageNumber} / ${pageCount} 页`}
+      title={title ? `${title} · ${pageLabel}` : pageLabel}
       open
       onCancel={onClose}
       width={900}
@@ -90,13 +95,15 @@ export function PagePreviewModal({
               disabled={zoom >= 200}
               onClick={() => changeZoom(25)}
             />
-            <Button
-              type={selected ? 'primary' : 'default'}
-              icon={<Check size={15} />}
-              onClick={() => onTogglePage(pageNumber)}
-            >
-              {selected ? '已选此页' : '选择此页'}
-            </Button>
+            {onTogglePage && (
+              <Button
+                type={selected ? 'primary' : 'default'}
+                icon={<Check size={15} />}
+                onClick={() => onTogglePage(pageNumber)}
+              >
+                {selected ? '已选此页' : '选择此页'}
+              </Button>
+            )}
           </div>
         </div>
       }

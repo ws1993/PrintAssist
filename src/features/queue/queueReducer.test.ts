@@ -266,3 +266,137 @@ describe('duplex capability by file kind', () => {
   });
 });
 
+
+describe('queueReducer 排序与人工调整', () => {
+  const THREE_FILES = ['C:\\docs\\003-正文.pdf', 'C:\\docs\\001-封面.pdf', 'C:\\docs\\002-目录.pdf'];
+
+  it('apply_sort 按文件名正序重排并记录规则', () => {
+    let state = queueReducer(createEmptyQueueState(), {
+      type: 'append_files',
+      paths: THREE_FILES,
+    });
+
+    state = queueReducer(state, {
+      type: 'apply_sort',
+      rule: { field: 'name', direction: 'asc' },
+    });
+
+    expect(state.items.map((item) => item.fileName)).toEqual([
+      '001-封面.pdf',
+      '002-目录.pdf',
+      '003-正文.pdf',
+    ]);
+    expect(state.sortRule).toEqual({ field: 'name', direction: 'asc' });
+    expect(state.manualOrder).toBe(false);
+  });
+
+  it('apply_sort 强制覆盖此前的人工拖拽顺序', () => {
+    let state = queueReducer(createEmptyQueueState(), {
+      type: 'append_files',
+      paths: THREE_FILES,
+    });
+
+    // 人工把最后一项拖到最前
+    state = queueReducer(state, {
+      type: 'reorder_item',
+      id: state.items[2].id,
+      toIndex: 0,
+    });
+    expect(state.manualOrder).toBe(true);
+    expect(state.items[0].fileName).toBe('002-目录.pdf');
+
+    state = queueReducer(state, {
+      type: 'apply_sort',
+      rule: { field: 'name', direction: 'asc' },
+    });
+    expect(state.items.map((item) => item.fileName)).toEqual([
+      '001-封面.pdf',
+      '002-目录.pdf',
+      '003-正文.pdf',
+    ]);
+    expect(state.manualOrder).toBe(false);
+  });
+
+  it('reorder_item 按目标下标移动并标记人工顺序', () => {
+    let state = queueReducer(createEmptyQueueState(), {
+      type: 'append_files',
+      paths: THREE_FILES,
+    });
+
+    state = queueReducer(state, {
+      type: 'reorder_item',
+      id: state.items[0].id,
+      toIndex: 2,
+    });
+    expect(state.items.map((item) => item.fileName)).toEqual([
+      '001-封面.pdf',
+      '002-目录.pdf',
+      '003-正文.pdf',
+    ]);
+    expect(state.manualOrder).toBe(true);
+  });
+
+  it('时间排序规则下，新追加文件按规则插入正确位置', () => {
+    let state = queueReducer(createEmptyQueueState(), {
+      type: 'append_files',
+      paths: ['C:\\docs\\b.pdf'],
+      times: { 'C:\\docs\\b.pdf': { modifiedAt: 200, createdAt: 1 } },
+    });
+    state = queueReducer(state, {
+      type: 'apply_sort',
+      rule: { field: 'modified', direction: 'asc' },
+    });
+
+    state = queueReducer(state, {
+      type: 'append_files',
+      paths: ['C:\\docs\\a.pdf'],
+      times: { 'C:\\docs\\a.pdf': { modifiedAt: 100, createdAt: 1 } },
+    });
+
+    expect(state.items.map((item) => item.fileName)).toEqual(['a.pdf', 'b.pdf']);
+  });
+
+  it('人工调整后新追加文件追加到末尾，不再按规则重排', () => {
+    let state = queueReducer(createEmptyQueueState(), {
+      type: 'append_files',
+      paths: ['C:\\docs\\a.pdf', 'C:\\docs\\b.pdf'],
+      times: {
+        'C:\\docs\\a.pdf': { modifiedAt: 100, createdAt: 1 },
+        'C:\\docs\\b.pdf': { modifiedAt: 200, createdAt: 1 },
+      },
+    });
+    state = queueReducer(state, {
+      type: 'apply_sort',
+      rule: { field: 'modified', direction: 'asc' },
+    });
+    expect(state.manualOrder).toBe(false);
+
+    // 人工把第二个文件上移一位，进入人工顺序
+    state = queueReducer(state, { type: 'move_item', id: state.items[1].id, direction: 'up' });
+    expect(state.manualOrder).toBe(true);
+    expect(state.items.map((item) => item.fileName)).toEqual(['b.pdf', 'a.pdf']);
+
+    state = queueReducer(state, {
+      type: 'append_files',
+      paths: ['C:\\docs\\0-earlier.pdf'],
+      times: { 'C:\\docs\\0-earlier.pdf': { modifiedAt: 10, createdAt: 1 } },
+    });
+
+    expect(state.items.map((item) => item.fileName)).toEqual([
+      'b.pdf',
+      'a.pdf',
+      '0-earlier.pdf',
+    ]);
+  });
+
+  it('追加时写入文件时间戳', () => {
+    const state = queueReducer(createEmptyQueueState(), {
+      type: 'append_files',
+      paths: ['C:\\docs\\a.pdf'],
+      times: { 'C:\\docs\\a.pdf': { modifiedAt: 123, createdAt: 45 } },
+    });
+
+    expect(state.items[0].modifiedAt).toBe(123);
+    expect(state.items[0].createdAt).toBe(45);
+  });
+});

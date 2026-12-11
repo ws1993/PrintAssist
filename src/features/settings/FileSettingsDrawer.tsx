@@ -23,8 +23,8 @@ import {
   Printer,
   RotateCw,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { prepareDocumentPreview } from '../../api/nativeBridge';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { isPreviewableKind, previewUnsupportedReason } from '../../domain/previewSupport';
 import type { QueueItem } from '../../domain/queueTypes';
 import { formatPageNumbersToRanges, invertPageSelection } from '../../domain/pageSelection';
 import { parsePageRangeExpression } from '../../domain/pageRange';
@@ -38,6 +38,7 @@ import type {
 import { mergePrintSettings, resolveDuplexAvailability } from '../../domain/printSettings';
 import { PagePreviewModal } from './PagePreviewModal';
 import { PageThumbnailGrid } from './PageThumbnailGrid';
+import { usePreparedPreview } from './usePreparedPreview';
 
 export { formatPageNumbersToRanges } from '../../domain/pageSelection';
 
@@ -50,22 +51,6 @@ export interface FileSettingsDrawerProps {
   onClose: () => void;
   onSave: (override: FileSettingsOverride) => void;
   onPrint?: (override: FileSettingsOverride) => void;
-}
-
-type PreviewableKind = 'pdf' | 'word' | 'excel' | 'powerpoint';
-
-type PreviewState =
-  | { status: 'idle' }
-  | { status: 'loading'; itemId: string; kind: PreviewableKind }
-  | { status: 'ready'; itemId: string; pdfPath: string; pageCount: number }
-  | { status: 'error'; itemId: string; message: string };
-
-function isPreviewableKind(kind: QueueItem['kind'] | undefined): kind is PreviewableKind {
-  return kind === 'pdf' || kind === 'word' || kind === 'excel' || kind === 'powerpoint';
-}
-
-function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 export function FileSettingsDrawer({
@@ -88,13 +73,12 @@ export function FileSettingsDrawer({
   const [copies, setCopies] = useState(1);
   const [pageExpression, setPageExpression] = useState('');
   const [rangeQuickMode, setRangeQuickMode] = useState<'all' | 'odd' | 'even' | 'custom'>('all');
-  const [previewState, setPreviewState] = useState<PreviewState>({ status: 'idle' });
-  const [previewAttempt, setPreviewAttempt] = useState(0);
   const [previewPage, setPreviewPage] = useState<number | null>(null);
-  const previewGenerationRef = useRef(0);
-
-  const preparedPreview =
-    previewState.status === 'ready' && previewState.itemId === item?.id ? previewState : null;
+  const {
+    state: previewState,
+    prepared: preparedPreview,
+    retry: retryPreview,
+  } = usePreparedPreview({ enabled: open, item });
   const itemPageCount = item?.pageCount && item.pageCount > 0 ? item.pageCount : null;
   const isPageCountKnown = preparedPreview !== null || itemPageCount !== null;
   const actualPages = preparedPreview?.pageCount ?? itemPageCount ?? 1;
@@ -143,45 +127,10 @@ export function FileSettingsDrawer({
     setPageExpression(actualPages > 1 ? `1-${actualPages}` : '1');
   }, [actualPages, isPageCountKnown, item, open, useCustomPages]);
 
+  // 打开新文件时回到第 1 页；准备流程由 usePreparedPreview 统一承担。
   useEffect(() => {
-    const generation = previewGenerationRef.current + 1;
-    previewGenerationRef.current = generation;
-
-    if (!open || !item || !isPreviewableKind(item.kind)) {
-      setPreviewState({ status: 'idle' });
-      return;
-    }
-
-    let cancelled = false;
-    const itemId = item.id;
-    const kind = item.kind;
     setPreviewPage(null);
-    setPreviewState({ status: 'loading', itemId, kind });
-
-    void prepareDocumentPreview(item.path)
-      .then((result) => {
-        if (cancelled || generation !== previewGenerationRef.current) return;
-        if (!Number.isInteger(result.pageCount) || result.pageCount < 1) {
-          throw new Error('预览返回的页数无效');
-        }
-        setPreviewState({
-          status: 'ready',
-          itemId,
-          pdfPath: result.pdfPath,
-          pageCount: result.pageCount,
-        });
-      })
-      .catch((error: unknown) => {
-        if (cancelled || generation !== previewGenerationRef.current) return;
-        setPreviewState({ status: 'error', itemId, message: getErrorMessage(error) });
-      });
-
-    return () => {
-      cancelled = true;
-    };
-    // item.path 与 kind 在 id 不变时视为同一文档；重试由 previewAttempt 触发。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, item?.id, previewAttempt]);
+  }, [item?.id]);
 
   const selectionState = useMemo(() => {
     if (!useCustomPages) {
@@ -310,7 +259,6 @@ export function FileSettingsDrawer({
   };
 
   const handleDrawerClose = useCallback(() => {
-    previewGenerationRef.current += 1;
     setPreviewPage(null);
     onClose();
   }, [onClose]);
@@ -463,7 +411,7 @@ export function FileSettingsDrawer({
                   <Button
                     size="small"
                     icon={<RotateCw size={13} />}
-                    onClick={() => setPreviewAttempt((attempt) => attempt + 1)}
+                    onClick={retryPreview}
                   >
                     重试预览
                   </Button>
@@ -511,6 +459,10 @@ export function FileSettingsDrawer({
                     </div>
                   );
                 })}
+              </div>
+              <div className="legacy-page-range-hint">
+                {previewUnsupportedReason(item?.kind) ?? '该文件类型不支持页面预览。'}
+                {' '}仍可用上方页码表达式或在此按页数勾选打印范围。
               </div>
               {actualPages > 60 && (
                 <div className="legacy-page-grid-hint">

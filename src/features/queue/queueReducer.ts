@@ -6,10 +6,16 @@ import type {
   SupportedDocumentKind,
 } from '../../domain/queueTypes';
 import { createEmptyQueueState } from '../../domain/queueTypes';
+import { sortQueueItems, type QueueSortRule } from '../../domain/queueSort';
 import type { FileSettingsOverride } from '../../domain/printSettings';
 
+export interface QueueItemTimeStamp {
+  modifiedAt: number | null;
+  createdAt: number | null;
+}
+
 export type QueueAction =
-  | { type: 'append_files'; paths: string[] }
+  | { type: 'append_files'; paths: string[]; times?: Record<string, QueueItemTimeStamp> }
   | { type: 'remove_item'; id: string }
   | { type: 'batch_remove'; ids: string[] }
   | { type: 'clear_queue' }
@@ -17,6 +23,8 @@ export type QueueAction =
   | { type: 'batch_update_override'; ids: string[]; overridePatch: Partial<FileSettingsOverride> }
   | { type: 'set_item_status'; id: string; status: QueueItem['status']; errorMessage?: string }
   | { type: 'set_item_page_count'; id: string; pageCount: number }
+  | { type: 'apply_sort'; rule: QueueSortRule }
+  | { type: 'reorder_item'; id: string; toIndex: number }
   | { type: 'begin_print'; ids: string[] }
   | { type: 'finish_print'; summary: PrintJobSummary }
   | { type: 'retry_failed'; ids: string[] }
@@ -68,7 +76,7 @@ export function extractFileName(filePath: string): string {
   return segments[segments.length - 1] || filePath;
 }
 
-function createQueueItem(filePath: string): QueueItem {
+function createQueueItem(filePath: string, timestamp?: QueueItemTimeStamp): QueueItem {
   const kind = detectDocumentKind(filePath);
   return {
     id: `${filePath}::${Date.now()}::${Math.random().toString(36).slice(2, 8)}`,
@@ -80,6 +88,8 @@ function createQueueItem(filePath: string): QueueItem {
     override: {},
     errorMessage: kind === 'unknown' ? '不支持的文件类型' : undefined,
     addedAt: Date.now(),
+    modifiedAt: timestamp?.modifiedAt ?? null,
+    createdAt: timestamp?.createdAt ?? null,
   };
 }
 
@@ -99,12 +109,18 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
           continue;
         }
         existingPathKeys.add(pathKey);
-        nextItems.push(createQueueItem(filePath));
+        nextItems.push(createQueueItem(filePath, action.times?.[filePath]));
       }
+
+      // 已有生效排序规则且用户没有手动调整过时，新追加的文件也归入规则顺序。
+      const orderedItems =
+        state.sortRule && !state.manualOrder
+          ? sortQueueItems(nextItems, state.sortRule)
+          : nextItems;
 
       return {
         ...state,
-        items: nextItems,
+        items: orderedItems,
         lastSummary: null,
       };
     }
@@ -240,6 +256,36 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
       };
     }
 
+    case 'apply_sort': {
+      // 按规则重排强制覆盖此前的人工调整。
+      return {
+        ...state,
+        items: sortQueueItems(state.items, action.rule),
+        sortRule: action.rule,
+        manualOrder: false,
+      };
+    }
+
+    case 'reorder_item': {
+      const currentIndex = state.items.findIndex((item) => item.id === action.id);
+      if (currentIndex < 0) {
+        return state;
+      }
+      const targetIndex = Math.max(0, Math.min(action.toIndex, state.items.length - 1));
+      if (targetIndex === currentIndex) {
+        return state;
+      }
+
+      const nextItems = [...state.items];
+      const [movedItem] = nextItems.splice(currentIndex, 1);
+      nextItems.splice(targetIndex, 0, movedItem);
+      return {
+        ...state,
+        items: nextItems,
+        manualOrder: true,
+      };
+    }
+
     case 'move_item': {
       const currentIndex = state.items.findIndex((item) => item.id === action.id);
       if (currentIndex < 0) {
@@ -258,6 +304,7 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
       return {
         ...state,
         items: nextItems,
+        manualOrder: true,
       };
     }
 

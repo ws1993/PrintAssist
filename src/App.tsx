@@ -24,6 +24,7 @@ import {
   pickFiles,
   pickFolderFiles,
   probeDocumentInfo,
+  probeFileTimes,
   runPrintBatch,
   subscribeIncomingFiles,
   subscribeNativeDragDrop,
@@ -42,12 +43,15 @@ import {
   type PrintSettings,
 } from './domain/printSettings';
 import { createEmptyQueueState, type QueueItem } from './domain/queueTypes';
+import { selectPrintableItems } from './domain/printBatch';
+import { SORT_FIELD_LABELS } from './domain/queueSort';
 import { parsePageRangeExpression } from './domain/pageRange';
 import { PrintQueue } from './features/queue/PrintQueue';
 import { createPrintSummary, queueReducer } from './features/queue/queueReducer';
 import { PrintSummary } from './features/results/PrintSummary';
 import { FileSettingsDrawer } from './features/settings/FileSettingsDrawer';
 import { GlobalSettingsPanel } from './features/settings/GlobalSettingsPanel';
+import { QuickPreviewModal } from './features/settings/QuickPreviewModal';
 import { ProxySettingsPanel } from './features/settings/ProxySettingsPanel';
 import { UpdateModal, type UpdateInfo } from './features/update/UpdateModal';
 import {
@@ -73,6 +77,7 @@ export function App() {
     }
   });
   const [settingsItemId, setSettingsItemId] = useState<string | null>(null);
+  const [previewItemId, setPreviewItemId] = useState<string | null>(null);
   const printStartLockRef = useRef(false);
   const [proxyModalOpen, setProxyModalOpen] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -115,6 +120,8 @@ export function App() {
     [globalSettings, selectedPrinter],
   );
   const settingsItem = queueState.items.find((item) => item.id === settingsItemId) ?? null;
+  // 快捷预览：文件被移除时预览自动关闭，不会停留在已失效的目标上。
+  const previewItem = queueState.items.find((item) => item.id === previewItemId) ?? null;
 
   const refreshPrinters = useCallback(async () => {
     setLoadingPrinters(true);
@@ -145,14 +152,24 @@ export function App() {
     void refreshPrinters();
   }, [refreshPrinters]);
 
+  const appendPaths = useCallback(
+    async (paths: string[]) => {
+      if (paths.length === 0) return;
+      // 先取文件时间再入队：时间排序一次到位，不会先入队再跳动。
+      const times = await probeFileTimes(paths);
+      dispatch({ type: 'append_files', paths, times });
+      message.success(`已追加 ${paths.length} 个文件`);
+    },
+    [],
+  );
+
   useEffect(() => {
     return subscribeIncomingFiles((paths) => {
       if (paths.length > 0) {
-        dispatch({ type: 'append_files', paths });
-        message.success(`已追加 ${paths.length} 个文件`);
+        void appendPaths(paths);
       }
     });
-  }, []);
+  }, [appendPaths]);
 
   useEffect(() => {
     return subscribeNativeDragDrop({
@@ -167,15 +184,14 @@ export function App() {
               }
               return;
             }
-            dispatch({ type: 'append_files', paths: expanded });
-            message.success(`已追加 ${expanded.length} 个文件`);
+            await appendPaths(expanded);
           } catch (error) {
             message.error(error instanceof Error ? error.message : '处理拖放文件失败');
           }
         })();
       },
     });
-  }, []);
+  }, [appendPaths]);
 
   useEffect(() => {
     const unprobed = queueState.items.filter(
@@ -197,16 +213,9 @@ export function App() {
     }
   }, [queueState.items]);
 
-  const appendPaths = (paths: string[]) => {
-    if (paths.length === 0) return;
-    dispatch({ type: 'append_files', paths });
-    message.success(`已追加 ${paths.length} 个文件`);
-  };
-
-
   const handlePickFiles = async () => {
     try {
-      appendPaths(await pickFiles());
+      await appendPaths(await pickFiles());
     } catch (error) {
       message.error(error instanceof Error ? error.message : '选择文件失败');
     }
@@ -214,7 +223,7 @@ export function App() {
 
   const handlePickFolder = async () => {
     try {
-      appendPaths(await pickFolderFiles());
+      await appendPaths(await pickFolderFiles());
     } catch (error) {
       message.error(error instanceof Error ? error.message : '选择文件夹失败');
     }
@@ -231,7 +240,7 @@ export function App() {
       message.warning('浏览器预览无法获取本地路径，请在桌面应用中拖放，或使用选择按钮');
       return;
     }
-    appendPaths(paths);
+    void appendPaths(paths);
   };
 
   const ensurePrintDestination = (): boolean => {
@@ -291,20 +300,13 @@ export function App() {
   const buildBatchPayload = (onlyFailed = false): PrintQueueItemPayload[] | null => {
     if (!ensurePrintDestination()) return null;
 
-    const failedResultIds = onlyFailed
-      ? new Set(
-          queueState.lastSummary?.results
-            .filter((result) => result.status === 'failed')
-            .map((result) => result.queueItemId) ?? [],
-        )
-      : null;
-    const sourceItems = queueState.items.filter((item) => {
-      if (failedResultIds) {
-        // Retry only failures from the displayed result, never unrelated ready files.
-        return failedResultIds.has(item.id);
-      }
-      return item.status !== 'succeeded' && item.kind !== 'unknown';
-    });
+    const failedResultIds = new Set(
+      queueState.lastSummary?.results
+        .filter((result) => result.status === 'failed')
+        .map((result) => result.queueItemId) ?? [],
+    );
+    // 下发顺序 = 队列显示顺序（拖拽后的人工顺序），selectPrintableItems 只筛选不改顺序。
+    const sourceItems = selectPrintableItems(queueState.items, { onlyFailed, failedIds: failedResultIds });
     if (sourceItems.length === 0) {
       const allSucceeded =
         queueState.items.length > 0 &&
@@ -487,7 +489,7 @@ export function App() {
           <p>• <strong>文件追加</strong>：支持拖拽文件/文件夹，或在 Windows 资源管理器中右键选中文件“发送到 打印助手”追加到当前批次。</p>
           <p>• <strong>快捷微调</strong>：在列表行内直接点击色彩或单双面芯片即可直接切换，无需每次打开抽屉。</p>
           <p>• <strong>批量控制</strong>：勾选文件后，顶部工具条点亮批量双面、批量单面、批量黑白及批量删除。</p>
-          <p>• <strong>装订顺序</strong>：点击行首上移/下移箭头可调整文档打印先后顺序。</p>
+          <p>• <strong>装订顺序</strong>：拖拽行首手柄、或点行内 ↑/↓ 可手工调整；顶部「排序」可按文件名/修改时间/创建时间正序或反序重排，重排会覆盖手工调整。</p>
         </div>
       ),
       okText: '知道了',
@@ -663,6 +665,7 @@ export function App() {
                 message.success(`已批量移除 ${ids.length} 个文件`);
               }}
               onOpenSettings={(id) => setSettingsItemId(id)}
+              onPreview={(id) => setPreviewItemId(id)}
               onUpdateOverride={(id, override) =>
                 dispatch({ type: 'update_override', id, override })
               }
@@ -673,6 +676,13 @@ export function App() {
               onClearQueue={() => dispatch({ type: 'clear_queue' })}
               onStartPrint={() => void executePrint(false)}
               onPickFiles={() => void handlePickFiles()}
+              sortRule={queueState.sortRule}
+              manualOrder={queueState.manualOrder}
+              onApplySort={(rule) => {
+                dispatch({ type: 'apply_sort', rule });
+                message.success(`已按${SORT_FIELD_LABELS[rule.field]}${rule.direction === 'asc' ? '正序' : '反序'}重排`);
+              }}
+              onReorder={(id, toIndex) => dispatch({ type: 'reorder_item', id, toIndex })}
             />
 
           </main>
@@ -696,6 +706,10 @@ export function App() {
         }}
       />
 
+      <QuickPreviewModal
+        item={previewItem}
+        onClose={() => setPreviewItemId(null)}
+      />
       <Modal
         title="代理设置"
         open={proxyModalOpen}

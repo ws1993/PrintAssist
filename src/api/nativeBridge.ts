@@ -61,6 +61,37 @@ export async function probeDocumentInfo(path: string): Promise<{ pageCount: numb
   }
 }
 
+export interface FileTimeStamp {
+  modifiedAt: number | null;
+  createdAt: number | null;
+}
+
+interface FileTimeInfoResult {
+  path: string;
+  modified_at?: number | null;
+  created_at?: number | null;
+}
+
+/** 批量读取文件的修改时间与创建时间（毫秒时间戳），用于队列排序。 */
+export async function probeFileTimes(paths: string[]): Promise<Record<string, FileTimeStamp>> {
+  const times: Record<string, FileTimeStamp> = {};
+  if (!isTauriRuntime() || paths.length === 0) {
+    return times;
+  }
+  try {
+    const results = await invokeCommand<FileTimeInfoResult[]>('probe_file_times', { paths });
+    for (const item of results ?? []) {
+      times[item.path] = {
+        modifiedAt: item.modified_at ?? null,
+        createdAt: item.created_at ?? null,
+      };
+    }
+  } catch {
+    // 读取时间失败时保持未知，排序会把它们放在末尾，不影响打印。
+  }
+  return times;
+}
+
 export interface PreparedDocumentPreview {
   pdfPath: string;
   pageCount: number;

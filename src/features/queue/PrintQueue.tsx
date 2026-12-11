@@ -1,4 +1,5 @@
 import {
+  ArrowUpDown,
   BookOpen,
   ChevronDown,
   Copy,
@@ -6,6 +7,7 @@ import {
   FileSpreadsheet,
   FileText,
   Files,
+  GripVertical,
   Image as ImageIcon,
   Inbox,
   Leaf,
@@ -15,12 +17,28 @@ import {
   SlidersHorizontal,
   Trash,
   Trash2,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { QueueItem } from '../../domain/queueTypes';
+import { SORT_FIELD_LABELS, type QueueSortField, type QueueSortRule } from '../../domain/queueSort';
+import {
+  formatQueueTimestamp,
+  resolveQueueTimeField,
+  shouldShowQueueTimeColumn,
+} from '../../domain/queueTimeColumn';
 import { describePageRange } from '../../domain/pageRange';
-import { message } from 'antd';
+import { previewUnsupportedReason } from '../../domain/previewSupport';
+import {
+  buildDragPreview,
+  resolveNearestRowIndex,
+  type DragRowMetrics,
+} from '../../domain/queueDragPreview';
+import { FloatingSelect } from '../../components/FloatingSelect';
+import { Tooltip, message } from 'antd';
 import {
   calculateBatchMetrics,
   effectiveSidesMode,
@@ -41,10 +59,16 @@ interface PrintQueueProps {
   onRemove: (id: string) => void;
   onBatchRemove: (ids: string[]) => void;
   onOpenSettings: (id: string) => void;
+  /** 列表页快捷预览：只查看页面，不进入单文件设置抽屉。 */
+  onPreview: (id: string) => void;
   onUpdateOverride: (id: string, override: FileSettingsOverride) => void;
   onBatchUpdateOverride: (ids: string[], patch: Partial<FileSettingsOverride>) => void;
   onClearQueue: () => void;
   onStartPrint: () => void;
+  sortRule: QueueSortRule | null;
+  manualOrder: boolean;
+  onApplySort: (rule: QueueSortRule) => void;
+  onReorder: (id: string, toIndex: number) => void;
   printDisabled?: boolean;
   onPickFiles?: () => void;
 }
@@ -117,10 +141,15 @@ export function PrintQueue({
   onRemove,
   onBatchRemove,
   onOpenSettings,
+  onPreview,
   onUpdateOverride,
   onBatchUpdateOverride,
   onClearQueue,
   onStartPrint,
+  sortRule,
+  manualOrder,
+  onApplySort,
+  onReorder,
   printDisabled = false,
   onPickFiles,
 }: PrintQueueProps) {
@@ -129,6 +158,20 @@ export function PrintQueue({
   const [batchMenuOpen, setBatchMenuOpen] = useState(false);
   const [batchCopies, setBatchCopies] = useState(1);
   const batchMenuContainerRef = useRef<HTMLDivElement | null>(null);
+  const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const dragListRef = useRef<HTMLDivElement | null>(null);
+  const dragMetricsRef = useRef<DragRowMetrics[]>([]);
+  const [dragState, setDragState] = useState<{
+    id: string;
+    fromIndex: number;
+    overIndex: number;
+    /** 按下时的指针 Y：被拖行据此跟随指针 */
+    pointerStartY: number;
+    /** 被拖行当前跟随位移（px，正值向下） */
+    offsetY: number;
+    /** 被拖行高度：其它行按这个量让出空位 */
+    rowHeight: number;
+  } | null>(null);
 
   // Clean up selected IDs that don't exist anymore
   const validSelectedIds = useMemo(() => {
@@ -149,15 +192,10 @@ export function PrintQueue({
   const isAllSelected = items.length > 0 && validSelectedIds.size === items.length;
   const hasSelection = validSelectedIds.size > 0;
 
-  // Determine target IDs for batch operations: if items are checked, use them; otherwise apply to whole queue
-  const targetIds = useMemo(() => {
-    if (validSelectedIds.size > 0) {
-      return Array.from(validSelectedIds);
-    }
-    return items.map((item) => item.id);
-  }, [validSelectedIds, items]);
+  // 批量操作严格作用于勾选项：未勾选时批量设置/批量删除均不可用
+  const targetIds = useMemo(() => Array.from(validSelectedIds), [validSelectedIds]);
 
-  const targetLabel = validSelectedIds.size > 0 ? `已选 ${validSelectedIds.size} 项` : `全部 ${items.length} 项`;
+  const targetLabel = `已选 ${validSelectedIds.size} 项`;
 
   // 批量双面只对“真正能下发双面”的文件生效，避免把无效承诺写进任务
   const duplexTargetIds = useMemo(
@@ -195,6 +233,99 @@ export function PrintQueue({
       document.removeEventListener('keydown', handleEscapeKey);
     };
   }, [batchMenuOpen]);
+  // 勾选清空时收起批量设置面板，避免面板停留在无目标项状态
+  useEffect(() => {
+    if (!hasSelection) setBatchMenuOpen(false);
+  }, [hasSelection]);
+
+
+  // ---- 排序规则与人工拖拽 ----
+  const activeSortField: QueueSortField = sortRule?.field ?? 'name';
+  const activeSortDirection = sortRule?.direction ?? 'asc';
+  const sortDisabled = items.length === 0 || isPrinting;
+
+  const applySort = (field: QueueSortField, direction: 'asc' | 'desc') => {
+    onApplySort({ field, direction });
+  };
+
+  // 时间列按需出现：只在按时间排序时展开，按名称排序时折成零宽轨道，把宽度留给文件名
+  const timeField = resolveQueueTimeField(sortRule);
+  const showTimeColumn = shouldShowQueueTimeColumn(sortRule);
+
+  /**
+   * 拖动中的活体预览：被拖行跟指针走，跨过的行按被拖行高度让位，序号同步预览位。
+   * 位移与序号由 domain/queueDragPreview 的纯函数计算，drop 时只提交落点下标。
+   */
+  const dragPreview = dragState
+    ? buildDragPreview(items.length, dragState.fromIndex, dragState.overIndex, dragState.rowHeight)
+    : null;
+
+  /** 拖拽开始时抓一份行几何：折算成「相对滚动内容顶部」的坐标，拖动中滚动也不会失准。 */
+  const readDragRowMetrics = (): DragRowMetrics[] => {
+    const list = dragListRef.current;
+    const listRect = list?.getBoundingClientRect();
+    const scrollTop = list?.scrollTop ?? 0;
+    const metrics: DragRowMetrics[] = [];
+
+    items.forEach((item) => {
+      const element = rowRefs.current.get(item.id);
+      if (!element) return;
+      const rect = element.getBoundingClientRect();
+      metrics.push({
+        top: rect.top - (listRect?.top ?? 0) + scrollTop,
+        height: rect.height,
+      });
+    });
+
+    return metrics;
+  };
+
+  /** 指针落在第几行：取行中心最近的一行，不要求精确命中。 */
+  const resolveDropIndex = (clientY: number): number | null => {
+    const list = dragListRef.current;
+    if (!list) return null;
+    const listRect = list.getBoundingClientRect();
+    const pointerContentY = clientY - listRect.top + list.scrollTop;
+    return resolveNearestRowIndex(pointerContentY, dragMetricsRef.current);
+  };
+
+  const handleDragStart = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+    item: QueueItem,
+    index: number,
+  ) => {
+    if (sortDisabled) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragMetricsRef.current = readDragRowMetrics();
+    setDragState({
+      id: item.id,
+      fromIndex: index,
+      overIndex: index,
+      pointerStartY: event.clientY,
+      offsetY: 0,
+      rowHeight: dragMetricsRef.current[index]?.height ?? 0,
+    });
+  };
+
+  const handleDragMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!dragState) return;
+    const overIndex = resolveDropIndex(event.clientY) ?? dragState.overIndex;
+    const offsetY = event.clientY - dragState.pointerStartY;
+    if (overIndex === dragState.overIndex && offsetY === dragState.offsetY) return;
+    setDragState({ ...dragState, overIndex, offsetY });
+  };
+
+  const handleDragEnd = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    if (dragState && dragState.overIndex !== dragState.fromIndex) {
+      onReorder(dragState.id, dragState.overIndex);
+    }
+    dragMetricsRef.current = [];
+    setDragState(null);
+  };
 
   const handleToggleSelectAll = (checked: boolean) => {
     if (checked) {
@@ -263,13 +394,11 @@ export function PrintQueue({
             <button
               type="button"
               className={`btn-batch-trigger ${batchMenuOpen ? 'active' : ''}`}
-              disabled={items.length === 0 || isPrinting}
+              disabled={!hasSelection || isPrinting}
               onClick={() => setBatchMenuOpen((prev) => !prev)}
             >
               <SlidersHorizontal size={13} />
-              <span>
-                批量设置 {validSelectedIds.size > 0 ? `(${validSelectedIds.size})` : ''}
-              </span>
+              <span>批量设置 {hasSelection ? `(${validSelectedIds.size})` : ''}</span>
               <ChevronDown size={13} className={`caret-down ${batchMenuOpen ? 'open' : ''}`} />
             </button>
 
@@ -278,9 +407,6 @@ export function PrintQueue({
               <div className="batch-settings-popover">
                 <div className="batch-pop-header">
                   <span>批量设置参数 ({targetLabel})</span>
-                  {validSelectedIds.size === 0 && (
-                    <span className="batch-pop-hint">未勾选时默认作用于全部文件</span>
-                  )}
                 </div>
 
                 {/* 色彩设置 */}
@@ -404,7 +530,7 @@ export function PrintQueue({
             <button
               type="button"
               className="btn-batch btn-batch-danger"
-              disabled={items.length === 0 || isPrinting}
+              disabled={!hasSelection || isPrinting}
               onClick={() => {
                 onBatchRemove(targetIds);
                 setSelectedIds(new Set());
@@ -413,6 +539,63 @@ export function PrintQueue({
             >
               <Trash2 size={13} />
             </button>
+          </div>
+
+          <div className="sort-controls">
+            <ArrowUpDown size={13} className="sort-icon" />
+            <FloatingSelect
+              value={activeSortField}
+              options={(Object.keys(SORT_FIELD_LABELS) as QueueSortField[]).map((field) => ({
+                value: field,
+                label: SORT_FIELD_LABELS[field],
+              }))}
+              onSelect={(nextField) =>
+                applySort(nextField as QueueSortField, activeSortDirection)
+              }
+              ariaLabel="排序字段"
+              triggerClassName="sort-field-trigger"
+              triggerTitle="选择排序字段，切换后立即重排"
+              menuClassName="sort-field-menu"
+              optionClassName="sort-field-option"
+              disabled={sortDisabled}
+              triggerContent={
+                <>
+                  <span>{SORT_FIELD_LABELS[activeSortField]}</span>
+                  <ChevronDown size={13} className="sort-field-chevron" />
+                </>
+              }
+            />
+            <button
+              type="button"
+              className="btn-sort-dir"
+              disabled={sortDisabled}
+              title="切换正序 / 反序，切换后立即重排"
+              onClick={() =>
+                applySort(
+                  activeSortField,
+                  activeSortDirection === 'asc' ? 'desc' : 'asc',
+                )
+              }
+            >
+              {activeSortDirection === 'asc' ? '↑ 正序' : '↓ 反序'}
+            </button>
+            <button
+              type="button"
+              className="btn-sort-apply"
+              disabled={sortDisabled}
+              title="按当前规则强制重排，会覆盖手动拖拽的顺序"
+              onClick={() => applySort(activeSortField, activeSortDirection)}
+            >
+              重排
+            </button>
+            {manualOrder && sortRule && (
+              <span
+                className="sort-manual-hint"
+                title="已手动调整顺序；点「重排」可按规则强制覆盖"
+              >
+                已手动调整
+              </span>
+            )}
           </div>
         </div>
 
@@ -493,18 +676,26 @@ export function PrintQueue({
             )}
           </div>
         ) : (
-          <div className="queue-table-card">
+          <div className={`queue-table-card ${showTimeColumn ? 'show-time' : ''}`}>
             <div className="table-header-row">
+              <span className="drag-header" title="序号即打印顺序，按住行首手柄可拖动调整">顺序</span>
               <span>选</span>
               <span>文件名称与路径</span>
               <span>页数</span>
+              <span
+                className="time-col-header"
+                aria-hidden={!showTimeColumn}
+                title={timeField === null ? undefined : `当前按${SORT_FIELD_LABELS[timeField]}排序`}
+              >
+                {timeField === null ? null : SORT_FIELD_LABELS[timeField]}
+              </span>
               <span>打印参数 (快捷微调)</span>
               <span>当前状态</span>
               <span>操作</span>
             </div>
 
-            <div className="queue-list">
-              {items.map((item) => {
+            <div className={`queue-list ${dragState ? 'is-dragging' : ''}`} ref={dragListRef}>
+              {items.map((item, index) => {
                 const isSelected = validSelectedIds.has(item.id);
                 const resolved = mergePrintSettings(globalSettings, item.override);
                 const isColorOverridden = item.override.colorMode !== undefined;
@@ -512,19 +703,59 @@ export function PrintQueue({
                 const isRangeOverridden = item.override.pageRange !== undefined;
                 const isCopiesOverridden = item.override.copies !== undefined;
                 const kindInfo = getKindInfo(item.kind);
+                const previewBlockedReason = previewUnsupportedReason(item.kind);
                 const itemDuplex = resolveDuplexAvailability({
                   printerDuplexEnabled: duplexEnabled,
                   kind: item.kind,
                 });
                 const effectiveSides = effectiveSidesMode(resolved.sidesMode, itemDuplex);
 
+                const rowTime =
+                  timeField === null
+                    ? null
+                    : formatQueueTimestamp(
+                        timeField === 'modified' ? item.modifiedAt : item.createdAt,
+                      );
+
+                const previewRow = dragPreview ? dragPreview[index] : null;
+                const isDragSource = dragState?.id === item.id;
+                const rowShift = isDragSource
+                  ? (dragState?.offsetY ?? 0)
+                  : (previewRow?.shift ?? 0);
+                const displayIndex = previewRow ? previewRow.displayIndex : index;
+
                 return (
                   <div
                     key={item.id}
+                    ref={(element) => {
+                      if (element) {
+                        rowRefs.current.set(item.id, element);
+                      } else {
+                        rowRefs.current.delete(item.id);
+                      }
+                    }}
                     className={`queue-row ${isSelected ? 'selected' : ''} ${
                       item.status === 'printing' ? 'printing' : ''
-                    } ${item.status === 'failed' ? 'failed' : ''}`}
+                    } ${item.status === 'failed' ? 'failed' : ''} ${
+                      isDragSource ? 'dragging' : ''
+                    } ${dragState && !isDragSource ? 'drag-shifting' : ''}`}
+                    style={dragState ? { transform: `translateY(${rowShift}px)` } : undefined}
                   >
+                    <button
+                      type="button"
+                      className="row-drag-handle"
+                      title={`第 ${displayIndex + 1} 位，按住拖拽可调整打印顺序`}
+                      aria-label={`调整 ${item.fileName} 的打印顺序`}
+                      disabled={sortDisabled}
+                      onPointerDown={(event) => handleDragStart(event, item, index)}
+                      onPointerMove={handleDragMove}
+                      onPointerUp={handleDragEnd}
+                      onPointerCancel={handleDragEnd}
+                    >
+                      <span className="row-order-index">{displayIndex + 1}</span>
+                      <GripVertical size={12} />
+                    </button>
+
                     <div className="row-check-cell">
                       <input
                         type="checkbox"
@@ -555,6 +786,25 @@ export function PrintQueue({
                         <FileText size={12} style={{ opacity: 0.6 }} />
                         {item.pageCount !== null ? `${item.pageCount} 页` : '—'}
                       </span>
+                    </div>
+                    {/* 时间列：仅在按时间排序时展开，其余模式折成零宽轨道 */}
+                    <div
+                      className="time-cell"
+                      aria-hidden={!showTimeColumn}
+                      title={
+                        timeField === null
+                          ? undefined
+                          : `${SORT_FIELD_LABELS[timeField]}：${rowTime ? rowTime.full : '未知'}`
+                      }
+                    >
+                      {rowTime ? (
+                        <>
+                          <span className="time-cell-date">{rowTime.date}</span>
+                          <span className="time-cell-clock">{rowTime.clock}</span>
+                        </>
+                      ) : (
+                        <span className="time-cell-date time-cell-unknown">—</span>
+                      )}
                     </div>
 
                     <div className="inline-settings-cell">
@@ -612,6 +862,32 @@ export function PrintQueue({
                     </div>
 
                     <div className="actions-cell">
+                      {previewBlockedReason === null ? (
+                        <button
+                          type="button"
+                          className="btn-row-action preview"
+                          title="快速预览（只看页面，不改打印设置）"
+                          aria-label={`快速预览 ${item.fileName}`}
+                          disabled={isPrinting}
+                          onClick={() => onPreview(item.id)}
+                        >
+                          <Eye size={14} />
+                        </button>
+                      ) : (
+                        // 不支持预览的类型不提供按钮，只留一个不可点击的提示，
+                        // 悬停可看到具体原因（图片/文本各自的原因不同）。
+                        <Tooltip title={previewBlockedReason} placement="top">
+                          <span
+                            className="row-action-note"
+                            role="note"
+                            aria-label={`${item.fileName} 不支持页面预览：${previewBlockedReason}`}
+                            title={previewBlockedReason}
+                          >
+                            <EyeOff size={13} />
+                            <span>不可预览</span>
+                          </span>
+                        </Tooltip>
+                      )}
                       <button
                         type="button"
                         className="btn-row-action"

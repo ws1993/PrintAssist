@@ -1,4 +1,5 @@
 import type { FileSettingsOverride } from './printSettings';
+import type { QueueSortRule } from './queueSort';
 
 export type QueueItemStatus =
   | 'pending'
@@ -28,6 +29,10 @@ export interface QueueItem {
   override: FileSettingsOverride;
   errorMessage?: string;
   addedAt: number;
+  /** 文件系统修改时间（毫秒时间戳），未知时为 null。 */
+  modifiedAt?: number | null;
+  /** 文件系统创建时间（毫秒时间戳），未知时为 null。 */
+  createdAt?: number | null;
 }
 
 export interface PrintJobResultItem {
@@ -49,6 +54,10 @@ export interface QueueState {
   items: QueueItem[];
   isPrinting: boolean;
   lastSummary: PrintJobSummary | null;
+  /** 当前生效的排序规则；为 null 表示从未按规则排过。 */
+  sortRule: QueueSortRule | null;
+  /** 用户是否手动拖拽调整过顺序；为 true 时新追加的文件不再按规则重排。 */
+  manualOrder: boolean;
 }
 
 export function createEmptyQueueState(): QueueState {
@@ -56,5 +65,7 @@ export function createEmptyQueueState(): QueueState {
     items: [],
     isPrinting: false,
     lastSummary: null,
+    sortRule: null,
+    manualOrder: false,
   };
 }

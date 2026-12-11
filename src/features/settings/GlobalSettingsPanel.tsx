@@ -1,21 +1,9 @@
 import { ChevronDown, HardDrive, Printer, Sliders } from 'lucide-react';
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useState } from 'react';
 import type { SystemPrinter } from '../../shared/contracts/printer';
 import type { ColorMode, FlipMode, PrintSettings, SidesMode } from '../../domain/printSettings';
 import { evaluateSettingAvailability } from '../../domain/printSettings';
-
-interface PrinterMenuPosition {
-  top: number;
-  left: number;
-  width: number;
-  maxHeight: number;
-  placement: 'bottom' | 'top';
-}
-
-const PRINTER_MENU_GAP_PIXELS = 6;
-const PRINTER_MENU_VIEWPORT_PADDING_PIXELS = 8;
-const PRINTER_MENU_PREFERRED_MAX_HEIGHT_PIXELS = 280;
+import { FloatingSelect } from '../../components/FloatingSelect';
 
 interface GlobalSettingsPanelProps {
   printers: SystemPrinter[];
@@ -55,10 +43,6 @@ export function GlobalSettingsPanel({
   );
 
   const [printerSelectOpen, setPrinterSelectOpen] = useState(false);
-  const printerTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const printerMenuRef = useRef<HTMLDivElement | null>(null);
-  const [printerMenuPosition, setPrinterMenuPosition] = useState<PrinterMenuPosition | null>(null);
-  const printerListboxId = useId();
 
   const selectedPrinterLabel = selectedPrinter
     ? `${selectedPrinter.name}${selectedPrinter.isDefault ? ' (默认)' : ''}`
@@ -66,142 +50,31 @@ export function GlobalSettingsPanel({
       ? '正在读取系统打印机…'
       : '选择系统打印机';
 
-  const updatePrinterMenuPosition = useCallback(() => {
-    const triggerElement = printerTriggerRef.current;
-    if (!triggerElement) return;
-
-    const triggerRect = triggerElement.getBoundingClientRect();
-    const viewportHeight = window.innerHeight;
-    const viewportWidth = window.innerWidth;
-    const spaceBelow =
-      viewportHeight - triggerRect.bottom - PRINTER_MENU_GAP_PIXELS - PRINTER_MENU_VIEWPORT_PADDING_PIXELS;
-    const spaceAbove =
-      triggerRect.top - PRINTER_MENU_GAP_PIXELS - PRINTER_MENU_VIEWPORT_PADDING_PIXELS;
-    const preferBottom =
-      spaceBelow >= Math.min(PRINTER_MENU_PREFERRED_MAX_HEIGHT_PIXELS, 160) || spaceBelow >= spaceAbove;
-    const availableHeight = Math.max(120, preferBottom ? spaceBelow : spaceAbove);
-    const maxHeight = Math.min(PRINTER_MENU_PREFERRED_MAX_HEIGHT_PIXELS, availableHeight);
-    const width = Math.min(
-      Math.max(triggerRect.width, 240),
-      viewportWidth - PRINTER_MENU_VIEWPORT_PADDING_PIXELS * 2,
-    );
-    const rawLeft = triggerRect.left;
-    const left = Math.min(
-      Math.max(PRINTER_MENU_VIEWPORT_PADDING_PIXELS, rawLeft),
-      viewportWidth - width - PRINTER_MENU_VIEWPORT_PADDING_PIXELS,
-    );
-    const top = preferBottom
-      ? triggerRect.bottom + PRINTER_MENU_GAP_PIXELS
-      : Math.max(
-          PRINTER_MENU_VIEWPORT_PADDING_PIXELS,
-          triggerRect.top - PRINTER_MENU_GAP_PIXELS - maxHeight,
-        );
-
-    setPrinterMenuPosition({
-      top,
-      left,
-      width,
-      maxHeight,
-      placement: preferBottom ? 'bottom' : 'top',
-    });
-  }, []);
-
-  useLayoutEffect(() => {
-    if (!printerSelectOpen) {
-      setPrinterMenuPosition(null);
-      return;
-    }
-    updatePrinterMenuPosition();
-  }, [printerSelectOpen, printers.length, updatePrinterMenuPosition]);
-
-  useEffect(() => {
-    if (!printerSelectOpen) return;
-
-    const handlePointerDownOutside = (event: MouseEvent) => {
-      const targetNode = event.target;
-      if (!(targetNode instanceof Node)) return;
-      const clickedInsideTrigger = printerTriggerRef.current?.contains(targetNode);
-      const clickedInsideMenu = printerMenuRef.current?.contains(targetNode);
-      if (!clickedInsideTrigger && !clickedInsideMenu) {
-        setPrinterSelectOpen(false);
-      }
-    };
-
-    const handleEscapeKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setPrinterSelectOpen(false);
-      }
-    };
-
-    const handleViewportChange = () => {
-      updatePrinterMenuPosition();
-    };
-
-    document.addEventListener('mousedown', handlePointerDownOutside);
-    document.addEventListener('keydown', handleEscapeKey);
-    window.addEventListener('resize', handleViewportChange);
-    window.addEventListener('scroll', handleViewportChange, true);
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDownOutside);
-      document.removeEventListener('keydown', handleEscapeKey);
-      window.removeEventListener('resize', handleViewportChange);
-      window.removeEventListener('scroll', handleViewportChange, true);
-    };
-  }, [printerSelectOpen, updatePrinterMenuPosition]);
-
-  const handleSelectPrinter = (printer: SystemPrinter) => {
+  const handleSelectPrinter = (printerName: string) => {
     // 只切换目标设备；能力降级由有效设置派生，不覆盖用户的选择。
-    onChange({ ...settings, printerName: printer.name });
-    setPrinterSelectOpen(false);
+    onChange({ ...settings, printerName });
   };
 
-  const printerMenu =
-    printerSelectOpen && printerMenuPosition
-      ? createPortal(
-          <div
-            ref={printerMenuRef}
-            id={printerListboxId}
-            role="listbox"
-            aria-label="系统打印机列表"
-            className="printer-picker-menu"
-            style={{
-              position: 'fixed',
-              top: `${printerMenuPosition.top}px`,
-              left: `${printerMenuPosition.left}px`,
-              width: `${printerMenuPosition.width}px`,
-              maxHeight: `${printerMenuPosition.maxHeight}px`,
-            }}
-          >
-            {printers.map((printer) => {
-              const isSelected = printer.name === settings.printerName;
-              return (
-                <button
-                  key={printer.name}
-                  type="button"
-                  role="option"
-                  aria-selected={isSelected}
-                  className={`printer-picker-option${isSelected ? ' is-selected' : ''}`}
-                  onClick={() => handleSelectPrinter(printer)}
-                >
-                  <div className="printer-picker-option-name">
-                    <span>{printer.name}</span>
-                    {printer.isDefault && <span className="default-chip">默认</span>}
-                  </div>
-                  <div className="printer-picker-option-meta">
-                    <span className={`state-dot state-${printer.state}`} />
-                    <span>{describePrinterState(printer)}</span>
-                    <span>·</span>
-                    <span>彩色{printer.color.support === 'supported' ? '支持' : '不支持'}</span>
-                    <span>·</span>
-                    <span>双面{printer.duplex.support === 'supported' ? '支持' : '不支持'}</span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>,
-          document.body,
-        )
-      : null;
+  const printerOptions = printers.map((printer) => ({
+    value: printer.name,
+    label: `${printer.name}${printer.isDefault ? '（默认）' : ''}`,
+    content: (
+      <>
+        <div className="printer-picker-option-name">
+          <span>{printer.name}</span>
+          {printer.isDefault && <span className="default-chip">默认</span>}
+        </div>
+        <div className="printer-picker-option-meta">
+          <span className={`state-dot state-${printer.state}`} />
+          <span>{describePrinterState(printer)}</span>
+          <span>·</span>
+          <span>彩色{printer.color.support === 'supported' ? '支持' : '不支持'}</span>
+          <span>·</span>
+          <span>双面{printer.duplex.support === 'supported' ? '支持' : '不支持'}</span>
+        </div>
+      </>
+    ),
+  }));
 
   return (
     <>
@@ -220,31 +93,38 @@ export function GlobalSettingsPanel({
         </div>
 
         <div className="printer-widget">
-          <button
-            ref={printerTriggerRef}
-            type="button"
-            className="printer-selector-btn"
-            onClick={() => setPrinterSelectOpen((prev) => !prev)}
-          >
-            <div className="printer-info-group">
-              <div className="printer-avatar">
-                <Printer size={16} />
-              </div>
-              <div className="printer-labels">
-                <span className="printer-active-name" title={selectedPrinterLabel}>
-                  {selectedPrinterLabel}
-                </span>
-                <span
-                  className={`printer-status-text ${selectedPrinter?.state === 'ready' ? 'status-online' : 'status-offline'}`}
-                >
-                  <span className="dot" />
-                  {selectedPrinter ? describePrinterState(selectedPrinter) : '未选择设备'}
-                </span>
-              </div>
-            </div>
-            <ChevronDown size={16} className="caret-icon" />
-          </button>
-          {printerMenu}
+          <FloatingSelect
+            value={settings.printerName}
+            options={printerOptions}
+            onSelect={handleSelectPrinter}
+            ariaLabel="系统打印机列表"
+            triggerClassName="printer-selector-btn"
+            triggerTitle="切换打印设备"
+            minMenuWidth={240}
+            open={printerSelectOpen}
+            onOpenChange={setPrinterSelectOpen}
+            triggerContent={
+              <>
+                <div className="printer-info-group">
+                  <div className="printer-avatar">
+                    <Printer size={16} />
+                  </div>
+                  <div className="printer-labels">
+                    <span className="printer-active-name" title={selectedPrinterLabel}>
+                      {selectedPrinterLabel}
+                    </span>
+                    <span
+                      className={`printer-status-text ${selectedPrinter?.state === 'ready' ? 'status-online' : 'status-offline'}`}
+                    >
+                      <span className="dot" />
+                      {selectedPrinter ? describePrinterState(selectedPrinter) : '未选择设备'}
+                    </span>
+                  </div>
+                </div>
+                <ChevronDown size={16} className="caret-icon" />
+              </>
+            }
+          />
 
           <div className="printer-caps">
             <span
