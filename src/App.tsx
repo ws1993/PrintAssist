@@ -33,7 +33,9 @@ import {
   createDefaultGlobalSettings,
   effectiveSidesMode,
   evaluateSettingAvailability,
+  GLOBAL_SETTINGS_STORAGE_KEY,
   mergePrintSettings,
+  parseStoredGlobalSettings,
   resolveDuplexAvailability,
   sanitizeSettingsForPrinter,
   type FileSettingsOverride,
@@ -60,9 +62,16 @@ export function App() {
   const [queueState, dispatch] = useReducer(queueReducer, undefined, createEmptyQueueState);
   const [printers, setPrinters] = useState<SystemPrinter[]>([]);
   const [loadingPrinters, setLoadingPrinters] = useState(true);
-  const [globalSettings, setGlobalSettings] = useState<PrintSettings>(
-    createDefaultGlobalSettings(),
-  );
+  // globalSettings 保存的是「用户意图」，不掺入按打印机能力的降级结果。
+  // 落盘与界面显示共用这份意图；实际生效值由 effectiveGlobalSettings 派生。
+  const [globalSettings, setGlobalSettings] = useState<PrintSettings>(() => {
+    const fallback = createDefaultGlobalSettings();
+    try {
+      return parseStoredGlobalSettings(localStorage.getItem(GLOBAL_SETTINGS_STORAGE_KEY), fallback);
+    } catch {
+      return fallback;
+    }
+  });
   const [settingsItemId, setSettingsItemId] = useState<string | null>(null);
   const printStartLockRef = useRef(false);
   const [proxyModalOpen, setProxyModalOpen] = useState(false);
@@ -86,11 +95,25 @@ export function App() {
     localStorage.setItem('proxySettings', JSON.stringify(proxySettings));
   }, [proxySettings]);
 
+  // 只持久化用户意图，重启后即可回到用户自己的选择。
+  useEffect(() => {
+    try {
+      localStorage.setItem(GLOBAL_SETTINGS_STORAGE_KEY, JSON.stringify(globalSettings));
+    } catch {
+      // 存储不可用时降级为不持久化，不阻断打印流程
+    }
+  }, [globalSettings]);
+
   const selectedPrinter = useMemo(
     () => printers.find((printer) => printer.name === globalSettings.printerName),
     [printers, globalSettings.printerName],
   );
   const availability = evaluateSettingAvailability(selectedPrinter);
+  // 实际会生效的设置：按当前打印机能力裁剪，仅供显示与下发使用，不回写意图。
+  const effectiveGlobalSettings = useMemo(
+    () => sanitizeSettingsForPrinter(globalSettings, selectedPrinter),
+    [globalSettings, selectedPrinter],
+  );
   const settingsItem = queueState.items.find((item) => item.id === settingsItemId) ?? null;
 
   const refreshPrinters = useCallback(async () => {
@@ -99,16 +122,17 @@ export function App() {
       const nextPrinters = await listSystemPrinters();
       setPrinters(nextPrinters);
       setGlobalSettings((currentSettings) => {
+        // 持久化的打印机若已不存在（被删除或改名），才回退到系统默认打印机。
+        const storedName = currentSettings.printerName;
+        const storedStillExists = nextPrinters.some((printer) => printer.name === storedName);
+        if (storedStillExists) return currentSettings;
+
         const preferredName =
-          currentSettings.printerName ||
           nextPrinters.find((printer) => printer.isDefault)?.name ||
           nextPrinters[0]?.name ||
           '';
-        const preferredPrinter = nextPrinters.find((printer) => printer.name === preferredName);
-        return sanitizeSettingsForPrinter(
-          { ...currentSettings, printerName: preferredName },
-          preferredPrinter,
-        );
+        if (preferredName === storedName) return currentSettings;
+        return { ...currentSettings, printerName: preferredName };
       });
     } catch (error) {
       message.error(error instanceof Error ? error.message : '读取系统打印机失败');
@@ -226,7 +250,11 @@ export function App() {
     item: QueueItem,
     override: FileSettingsOverride = item.override,
   ): PrintQueueItemPayload | null => {
-    const resolved = mergePrintSettings(globalSettings, override);
+    // 单文件覆盖优先，再按当前打印机能力裁剪，保证下发值一定可达成。
+    const resolved = sanitizeSettingsForPrinter(
+      mergePrintSettings(globalSettings, override),
+      selectedPrinter,
+    );
     // 只下发真实可达成的能力：打印机不支持双面，或文件类型（文本）无法强制双面时，按单面提交。
     const duplexAvailability = resolveDuplexAvailability({
       printerDuplexEnabled: availability.duplexEnabled,
@@ -603,11 +631,9 @@ export function App() {
             <GlobalSettingsPanel
               printers={printers}
               settings={globalSettings}
+              effectiveSettings={effectiveGlobalSettings}
               loadingPrinters={loadingPrinters}
-              onChange={(nextSettings) => {
-                const printer = printers.find((item) => item.name === nextSettings.printerName);
-                setGlobalSettings(sanitizeSettingsForPrinter(nextSettings, printer));
-              }}
+              onChange={setGlobalSettings}
             />
           </aside>
 
@@ -626,7 +652,7 @@ export function App() {
 
             <PrintQueue
               items={queueState.items}
-              globalSettings={globalSettings}
+              globalSettings={effectiveGlobalSettings}
               isPrinting={queueState.isPrinting}
               colorEnabled={availability.colorEnabled}
               duplexEnabled={availability.duplexEnabled}
@@ -656,7 +682,7 @@ export function App() {
       <FileSettingsDrawer
         open={Boolean(settingsItem)}
         item={settingsItem}
-        globalSettings={globalSettings}
+        globalSettings={effectiveGlobalSettings}
         colorEnabled={availability.colorEnabled}
         duplexEnabled={availability.duplexEnabled}
         onClose={() => setSettingsItemId(null)}

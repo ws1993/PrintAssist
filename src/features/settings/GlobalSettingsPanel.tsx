@@ -19,7 +19,10 @@ const PRINTER_MENU_PREFERRED_MAX_HEIGHT_PIXELS = 280;
 
 interface GlobalSettingsPanelProps {
   printers: SystemPrinter[];
+  /** 用户意图：交互都基于它构造新设置，避免能力降级覆盖用户选择。 */
   settings: PrintSettings;
+  /** 按当前打印机能力裁剪后的结果，仅用于展示。 */
+  effectiveSettings: PrintSettings;
   loadingPrinters: boolean;
   onChange: (nextSettings: PrintSettings) => void;
 }
@@ -34,12 +37,14 @@ function describePrinterState(printer: SystemPrinter): string {
 export function GlobalSettingsPanel({
   printers,
   settings,
+  effectiveSettings,
   loadingPrinters,
   onChange,
 }: GlobalSettingsPanelProps) {
   const selectedPrinter = printers.find((printer) => printer.name === settings.printerName);
   const availability = evaluateSettingAvailability(selectedPrinter);
-  const showFlipOptions = settings.sidesMode === 'duplex' && availability.duplexEnabled;
+  const showFlipOptions =
+    effectiveSettings.sidesMode === 'duplex' && availability.duplexEnabled;
   const showColorHint = Boolean(selectedPrinter) && !availability.colorEnabled;
   const showDuplexHint = Boolean(selectedPrinter) && !availability.duplexEnabled;
   const criticalReasons = availability.reasons.filter(
@@ -145,14 +150,8 @@ export function GlobalSettingsPanel({
   }, [printerSelectOpen, updatePrinterMenuPosition]);
 
   const handleSelectPrinter = (printer: SystemPrinter) => {
-    onChange({
-      ...settings,
-      printerName: printer.name,
-      colorMode:
-        printer.color.support === 'unsupported' ? 'monochrome' : settings.colorMode,
-      sidesMode:
-        printer.duplex.support === 'unsupported' ? 'simplex' : settings.sidesMode,
-    });
+    // 只切换目标设备；能力降级由有效设置派生，不覆盖用户的选择。
+    onChange({ ...settings, printerName: printer.name });
     setPrinterSelectOpen(false);
   };
 
@@ -276,7 +275,9 @@ export function GlobalSettingsPanel({
           <span className="section-title">
             <Sliders size={14} /> 03 / 公共设置
           </span>
-          <span className="section-badge">默认继承</span>
+          <span className="section-badge" title="新加入的文件默认使用这里的设置，可在单文件设置中单独覆盖">
+            文件默认值
+          </span>
         </div>
 
         <div className="setting-group-card">
@@ -285,20 +286,20 @@ export function GlobalSettingsPanel({
             <div className="setting-label-row">
               <span>色彩模式</span>
               <span className="setting-sub-hint">
-                {settings.colorMode === 'monochrome' ? '黑白 (节约耗材)' : '全彩色高保真'}
+                {effectiveSettings.colorMode === 'monochrome' ? '黑白 (节约耗材)' : '全彩色高保真'}
               </span>
             </div>
             <div className="setting-segmented">
               <button
                 type="button"
-                className={`seg-btn ${settings.colorMode === 'monochrome' ? 'active' : ''}`}
+                className={`seg-btn ${effectiveSettings.colorMode === 'monochrome' ? 'active' : ''}`}
                 onClick={() => onChange({ ...settings, colorMode: 'monochrome' })}
               >
                 ⚫ 黑白
               </button>
               <button
                 type="button"
-                className={`seg-btn ${settings.colorMode === 'color' ? 'active' : ''}`}
+                className={`seg-btn ${effectiveSettings.colorMode === 'color' ? 'active' : ''}`}
                 disabled={!availability.colorEnabled}
                 onClick={() => onChange({ ...settings, colorMode: 'color' })}
               >
@@ -317,9 +318,9 @@ export function GlobalSettingsPanel({
             <div className="setting-label-row">
               <span>单双面与装订</span>
               <span className="setting-sub-hint">
-                {settings.sidesMode === 'simplex'
+                {effectiveSettings.sidesMode === 'simplex'
                   ? '单面打印'
-                  : settings.flipMode === 'longEdge'
+                  : effectiveSettings.flipMode === 'longEdge'
                     ? '双面 (翻转长边)'
                     : '双面 (翻转短边)'}
               </span>
@@ -327,7 +328,7 @@ export function GlobalSettingsPanel({
             <div className="setting-segmented three-cols">
               <button
                 type="button"
-                className={`seg-btn ${settings.sidesMode === 'simplex' ? 'active' : ''}`}
+                className={`seg-btn ${effectiveSettings.sidesMode === 'simplex' ? 'active' : ''}`}
                 onClick={() => onChange({ ...settings, sidesMode: 'simplex' })}
               >
                 单面
@@ -335,7 +336,7 @@ export function GlobalSettingsPanel({
               <button
                 type="button"
                 className={`seg-btn ${
-                  settings.sidesMode === 'duplex' && settings.flipMode === 'longEdge'
+                  effectiveSettings.sidesMode === 'duplex' && effectiveSettings.flipMode === 'longEdge'
                     ? 'active'
                     : ''
                 }`}
@@ -353,7 +354,7 @@ export function GlobalSettingsPanel({
               <button
                 type="button"
                 className={`seg-btn ${
-                  settings.sidesMode === 'duplex' && settings.flipMode === 'shortEdge'
+                  effectiveSettings.sidesMode === 'duplex' && effectiveSettings.flipMode === 'shortEdge'
                     ? 'active'
                     : ''
                 }`}

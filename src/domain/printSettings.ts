@@ -37,6 +37,74 @@ export function createDefaultGlobalSettings(printerName = ''): PrintSettings {
   };
 }
 
+/** localStorage 键：公共打印设置的持久化位置。 */
+export const GLOBAL_SETTINGS_STORAGE_KEY = 'printSettings';
+
+const COLOR_MODES: readonly ColorMode[] = ['color', 'monochrome'];
+const SIDES_MODES: readonly SidesMode[] = ['simplex', 'duplex'];
+const FLIP_MODES: readonly FlipMode[] = ['longEdge', 'shortEdge'];
+const MIN_COPIES = 1;
+const MAX_COPIES = 999;
+
+/**
+ * 把本地存储里的未知数据还原成合法的公共设置。
+ *
+ * 逐字段校验：任一字段缺失或非法时回退到 `fallback` 的对应值，
+ * 避免旧版本残留或被手工改坏的 JSON 污染整份设置。
+ */
+export function parseStoredGlobalSettings(
+  raw: string | null,
+  fallback: PrintSettings,
+): PrintSettings {
+  if (!raw) return fallback;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+  if (!parsed || typeof parsed !== 'object') return fallback;
+
+  const record = parsed as Record<string, unknown>;
+  const pageRangeRecord =
+    record.pageRange && typeof record.pageRange === 'object'
+      ? (record.pageRange as Record<string, unknown>)
+      : null;
+  const copies = record.copies;
+
+  return {
+    printerName:
+      typeof record.printerName === 'string' ? record.printerName : fallback.printerName,
+    colorMode: COLOR_MODES.includes(record.colorMode as ColorMode)
+      ? (record.colorMode as ColorMode)
+      : fallback.colorMode,
+    sidesMode: SIDES_MODES.includes(record.sidesMode as SidesMode)
+      ? (record.sidesMode as SidesMode)
+      : fallback.sidesMode,
+    flipMode: FLIP_MODES.includes(record.flipMode as FlipMode)
+      ? (record.flipMode as FlipMode)
+      : fallback.flipMode,
+    copies:
+      typeof copies === 'number' &&
+      Number.isInteger(copies) &&
+      copies >= MIN_COPIES &&
+      copies <= MAX_COPIES
+        ? copies
+        : fallback.copies,
+    pageRange: {
+      mode:
+        pageRangeRecord?.mode === 'custom' || pageRangeRecord?.mode === 'all'
+          ? pageRangeRecord.mode
+          : fallback.pageRange.mode,
+      expression:
+        typeof pageRangeRecord?.expression === 'string'
+          ? pageRangeRecord.expression
+          : fallback.pageRange.expression,
+    },
+  };
+}
+
 export function mergePrintSettings(
   globalSettings: PrintSettings,
   fileOverride: FileSettingsOverride = {},
