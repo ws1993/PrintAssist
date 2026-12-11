@@ -1,167 +1,217 @@
-# 打印助手（PrintAssist）
+<div align="center">
 
-[![CI](https://github.com/ws1993/PrintAssist/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ws1993/PrintAssist/actions/workflows/ci.yml) [![Release](https://github.com/ws1993/PrintAssist/actions/workflows/release.yml/badge.svg)](https://github.com/ws1993/PrintAssist/actions/workflows/release.yml)
-[![Stars](https://img.shields.io/github/stars/ws1993/PrintAssist)](https://github.com/ws1993/PrintAssist/stargazers) [![Downloads](https://img.shields.io/github/downloads/ws1993/PrintAssist/total)](https://github.com/ws1993/PrintAssist/releases) [![Platform](https://img.shields.io/badge/platform-Windows-0078D4)](https://github.com/ws1993/PrintAssist/releases) [![License](https://img.shields.io/badge/license-Noncommercial-blue)](https://polyformproject.org/licenses/noncommercial/1.0.0/)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/banner-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="./docs/assets/banner-light.svg" />
+  <img alt="PrintAssist — Windows 批量文件打印助手" src="./docs/assets/banner-light.svg" width="100%" />
+</picture>
 
-仅面向 Windows 的批量文件打印控制桌面应用。参考 Print Conductor 的任务流，使用 Rsbuild + React + Ant Design 前端，以及定制 Tauri 2 / PakePlus 思路的原生壳。
+<br />
+<br />
 
-## 功能概览
+**面向 Windows 的批量文件打印控制桌面应用**  
+参考 Print Conductor 任务流设计，提供多入口追加队列、逐页真实预览、打印机硬件能力校验与失败隔离重试。
 
-| 模块       | 能力                                                                                                                                              |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 文件入口   | 拖放文件/文件夹、页面内选择文件或文件夹、Windows 资源管理器经典右键菜单、右键“发送到”、命令行参数；多入口均为**追加**语义，不覆盖已有队列 |
-| 批量队列   | 内存队列（重启清空）、文件类型徽章、逐项页数统计、批次页数汇总、单项失败不阻断整批                                                                |
-| 队列状态   | 待打印 / 分析中（探测页数）/ 就绪 / 打印中 / 成功 / 失败 / 跳过                                                                                   |
-| 排序与整理 | 按文件名（自然排序，与资源管理器一致）、修改时间、创建时间正序/反序；也可拖拽行首手柄手动排序，手动排序后不再自动重排                             |
-| 打印参数   | 公共默认设置 + 单文件覆盖：色彩模式（黑白/彩色）、单双面与翻转（单面/双面长边/双面短边）、份数、页码范围                                          |
-| 批量设置   | 勾选文件后整体应用色彩、单双面、份数，或批量删除；未勾选时作用于全部文件                                                                          |
-| 页码范围   | 全部页 / 仅奇数页 / 仅偶数页 / 自定义；自定义表达式形如 `1,3,5-8`，1 起计、去重升序、越界校验                                                   |
-| 逐页预览   | 行内 `👁` 快速预览：弹窗为单一页面舞台 + 左侧页缩略图栏（点击跳页、可收起、`←`/`→` 连翻），页码输入内联在页面顶部，缩放浮在页面右下角；单文件抽屉内真实缩略图网格，物理页码、点击勾选、单页放大 |
-| 打印设备   | Win32 枚举系统打印机、默认打印机、在线/离线与就绪状态、彩色/双面/纸盒能力读取，支持中途切换设备                                                   |
-| 执行与结果 | 按能力裁剪后下发；成功/失败/跳过汇总，可**仅重试失败项**，可清空批次                                                                        |
-| 更新与网络 | 读取 GitHub Release 最新稳定版、下载并安装（带进度事件）、打开下载页兜底；代理支持系统代理/不使用/自定义三态                                      |
-| 系统集成   | NSIS 安装包注册文件与文件夹经典右键菜单、创建“发送到”快捷方式；单实例运行，二次启动把文件追加到已运行窗口                                       |
+<p>
+  <a href="https://github.com/ws1993/PrintAssist/actions/workflows/ci.yml">
+    <img src="https://github.com/ws1993/PrintAssist/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" />
+  </a>
+  <a href="https://github.com/ws1993/PrintAssist/actions/workflows/release.yml">
+    <img src="https://github.com/ws1993/PrintAssist/actions/workflows/release.yml/badge.svg" alt="Release" />
+  </a>
+  <a href="https://github.com/ws1993/PrintAssist/stargazers">
+    <img src="https://img.shields.io/github/stars/ws1993/PrintAssist" alt="Stars" />
+  </a>
+  <a href="https://github.com/ws1993/PrintAssist/releases">
+    <img src="https://img.shields.io/github/downloads/ws1993/PrintAssist/total" alt="Downloads" />
+  </a>
+  <a href="https://github.com/ws1993/PrintAssist/releases">
+    <img src="https://img.shields.io/badge/platform-Windows-0078D4" alt="Platform" />
+  </a>
+  <a href="https://polyformproject.org/licenses/noncommercial/1.0.0/">
+    <img src="https://img.shields.io/badge/license-Noncommercial-blue" alt="License" />
+  </a>
+</p>
 
-## 界面说明
+<p>
+  <a href="https://github.com/ws1993/PrintAssist/releases"><b>下载安装包 (Releases)</b></a>
+  &nbsp;·&nbsp;
+  <a href="#核心亮点">核心亮点</a>
+  &nbsp;·&nbsp;
+  <a href="#界面导览">界面导览</a>
+  &nbsp;·&nbsp;
+  <a href="#支持格式与预览">支持格式与预览</a>
+  &nbsp;·&nbsp;
+  <a href="#重要限制">重要限制</a>
+  &nbsp;·&nbsp;
+  <a href="#开发构建">开发构建</a>
+</p>
 
-生产界面为三栏工作台：左侧「文件入口 / 打印设备 / 公共设置」，右侧为队列工作区。
+<br />
 
-### 主工作台
+<img src="./docs/screenshots/main-workspace.png" alt="PrintAssist 主工作台" width="96%" />
 
-![主工作台](docs/screenshots/main-workspace.png)
+</div>
 
-- **顶栏**：批次与设备概览（`6 个文件已就绪 | FUJI XEROX DocuCentre SC2020 (在线)`）、操作指南、刷新设备、代理设置、检查更新。
-- **01 / 文件入口**：拖放区支持文件与文件夹，标注“支持追加”与已支持格式；下方为「选择文件」「选择文件夹」。
-- **02 / 打印设备**：设备卡片显示默认标记、在线/就绪/离线状态，以及该设备实测能力徽章（彩色打印、双面翻转、纸盒规格）；「切换设备」更换目标打印机。
-- **03 / 公共设置**：色彩模式、单双面与装订、打印份数（整批重复份数）；「文件默认值」进入单文件抽屉。此处保存的是**用户意图**，不掺入按设备能力的降级结果。
-- **队列工具条**：已选项计数、批量设置、批量删除、排序字段与方向、重排、文件数与页数汇总、清空、开始打印。
-- **队列表格**：类型徽章与完整路径、页数、打印参数快捷芯片（点击色彩或单双面芯片即可就地切换）、当前状态、单文件设置、快速预览、移除；打印顺序只由行首手柄拖拽调整。
+---
 
-### 单文件高级设置
+## 核心亮点
 
-![单文件高级设置](docs/screenshots/file-settings.png)
+- **多入口追加队列，单实例不覆盖**：支持拖放文件/文件夹、页面内选择、Windows 资源管理器经典右键菜单、右键“发送到”及命令行参数。二次启动自动把文件追加到已运行窗口，内存队列重启清空。
+- **公共默认 + 单文件覆盖 + 批量控制**：左侧统一配置色彩、单双面/装订与份数；队列行内点击芯片即可就地微调；右侧抽屉支持单文件独立覆盖与自定义页码（`1,3,5-8` / 奇偶页）；支持勾选或整批应用参数。
+- **逐页真实渲染预览**：内置行内 `👁` 快速预览弹窗（单页舞台 + 左侧缩略图栏）与单文件抽屉缩略图网格，所见即所得，按物理页码直观勾选需要打印的页面。
+- **Win32 硬件能力实测校验**：直接枚举系统打印机、默认状态、在线/离线状态以及彩色、双面、纸盒真实能力；下发前按能力严格校验，不支持即阻止，不静默降级，并支持中途切换设备。
+- **自然排序、手动装订与失败重试**：默认按文件名自然排序（与资源管理器一致），支持按修改/创建时间排序及行首手柄拖拽定序；单项失败不阻断整批，支持**仅重试失败项**。
+- **内建更新与网络代理**：自动检查 GitHub Release 最新稳定版并下载安装（带进度事件与网页兜底）；支持系统代理 / 直连 / 自定义代理三态配置（仅用于更新，不影响本地打印）。
 
-- 抽屉在队列右侧展开，队列上下文保持可见；顶部为文件信息（类型、实际总页数）与「保存设置」「打印选中页」「取消」。
-- 覆盖开关未开启的项自动继承公共默认值，开启后仅覆盖独立项。
-- **页码范围选择**：全部页 / 仅奇数页 / 仅偶数页 / 自定义；自定义支持表达式输入与「全部 / 清空 / 反选」快捷操作，并显示“已选 4 / 共 4 页”。
-- **真实页面预览**：按物理页码渲染缩略图，点击卡片勾选/取消，独立按钮放大后可直接选择该页；预览只读，不修改任何打印设置。
+---
 
-### 批量设置
+## 快速上手
 
-![批量设置](docs/screenshots/batch-settings.png)
+1. 前往 [GitHub Releases](https://github.com/ws1993/PrintAssist/releases) 下载最新的 Windows NSIS 安装包并完成安装（自动注册资源管理器经典右键菜单与“发送到”快捷方式）。
+2. 通过拖放、界面按钮或右键菜单将待打印文件追加至队列，在左侧确认目标打印机与默认参数。
+3. 如需针对单个文件调整页码或预览内容，点击行内设置或 `👁` 预览，确认后点击**开始打印**。
 
-- 弹出面板标题标明作用范围（`批量设置参数（全部 6 项）`），未勾选时默认作用于全部文件。
-- 一次性应用色彩模式、单双面与装订、打印份数，或执行批量移除。
-- 批量双面只对“真正能下发双面”的文件生效，避免把无效承诺写进任务。
+---
 
-### 代理设置
+## 界面导览
 
-![代理设置](docs/screenshots/proxy-settings.png)
+生产界面采用“明亮精密工作台”三栏布局：左侧为「文件入口 / 打印设备 / 公共设置」，右侧为队列工作区，单文件高级设置以右侧抽屉形式展开。
 
-- 三态单选：使用系统代理 / 不使用代理（直连）/ 自定义代理（支持 `http`、`https`、`socks` 地址，可选用户名与密码）。
-- 代理**仅用于检查更新**，不影响打印机枚举与打印；确认后写回本地配置。
+### 1. 主工作台
 
-### 操作指南
+上方首屏截图展示完整工作台结构：
 
-![常用操作指南](docs/screenshots/operation-guide.png)
+- **顶栏**：批次与设备概览（如 `6 个文件已就绪 | FUJI XEROX DocuCentre SC2020 (在线)`）、操作指南、刷新设备、代理设置、检查更新。
+- **01 / 文件入口**：支持文件与文件夹拖放（追加语义，标注已支持格式），下方提供「选择文件」「选择文件夹」。
+- **02 / 打印设备**：显示默认标记、在线/就绪/离线状态及实测能力徽章（彩色打印、双面翻转），支持「切换设备」。
+- **03 / 公共设置**：色彩模式、单双面与装订、纸张来源、整批打印份数；此处保存的是**用户意图**，不掺入按设备能力的降级结果。
+- **队列工具条与表格**：提供已选项计数、批量设置/删除、排序与重排、文件数与页数汇总、清空与开始打印；行内支持点击色彩/单双面芯片就地切换，打印顺序由行首手柄拖拽控制。
 
-- 内置四条高频操作说明：文件追加、快捷微调、批量控制、装订顺序与重排规则，作为界面内自解释入口。
+### 2. 单文件高级设置与逐页预览
 
-## 已确认能力
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <p align="center"><b>单文件高级设置抽屉</b></p>
+      <img src="./docs/screenshots/file-settings.png" alt="单文件高级设置" width="100%" />
+      <ul>
+        <li>在队列右侧展开，保持队列上下文可见；顶部提供文件信息与「保存设置」「打印选中页」「取消」。</li>
+        <li>覆盖开关未开启的项自动继承公共默认值，开启后仅覆盖独立项。</li>
+        <li><b>页码范围</b>：支持全部页 / 仅奇数页 / 仅偶数页 / 自定义表达式（如 <code>1,3,5-8</code>，1 起计、去重升序、越界校验），配合「全部 / 清空 / 反选」与已选页数统计。</li>
+        <li><b>真实缩略图网格</b>：按物理页码渲染，点击卡片勾选/取消，放大后可直接「选择此页」。</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <p align="center"><b>行内 👁 快速预览弹窗</b></p>
+      <img src="./docs/screenshots/preview-page-rail.png" alt="预览弹窗的左侧缩略图栏" width="100%" />
+      <ul>
+        <li><b>单页舞台 + 左侧缩略图栏</b>：点击缩略图跳页（蓝边高亮），翻页时自动滚动跟随；点击栏头 <code>«</code> 可收起为 34px 窄轨，按可视区 <code>IntersectionObserver</code> 懒加载，失败支持单页重试。</li>
+        <li><b>内联翻页</b>：顶部 <code>页码：[12] / 22 ‹ ›</code> 支持回车直达（越界自动钳制）及键盘 <code>←</code> / <code>→</code> / <code>PageUp</code> / <code>PageDown</code> 连翻。</li>
+        <li><b>右下角浮动缩放</b>：滚页时固定不动，支持 <code>−/+</code> 按 25% 步进（50%–200%）及 <code>⤢</code> 一键还原 100%。</li>
+      </ul>
+    </td>
+  </tr>
+</table>
 
-- 系统打印机枚举、默认打印机、在线/离线状态、彩色/双面能力读取（Win32）
-- 内存打印队列：追加不覆盖，重启清空
-- 公共默认设置 + 单文件覆盖（颜色、单双面、翻转、份数、页码范围）
-- 文件入口：页面选择文件/文件夹、拖放、命令行参数、经典右键菜单与“发送到”
-- 队列排序（文件名自然序/修改时间/创建时间，正反序）与手动装订顺序
-- 批量设置：色彩、单双面、份数、批量移除
-- 逐页真实预览：行内快速预览（单一页面舞台 + 左侧缩略图栏、内联页码输入与箭头、右下角缩放、可展开收起、`←`/`→` 连翻）+ 单文件抽屉缩略图网格
-- Office 文档优先通过本机 Office COM 直接打印；需要自定义页码或能力不足时转 PDF 打印
-- 失败隔离与失败项重试
-- 检查更新：读取 GitHub Release 最新稳定版，**下载并安装**（带进度），失败可回退到打开下载页
-- GitHub Actions CI / Release
+### 3. 批量设置、代理与内置指南
 
-## 页面预览
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <p align="center"><b>批量设置</b></p>
+      <img src="./docs/screenshots/batch-settings.png" alt="批量设置" width="100%" />
+      <p>标题标明作用范围（未勾选时默认作用于全部文件），支持一次性应用色彩、单双面与份数或批量移除；批量双面仅对真正支持双面下发的文件生效。</p>
+    </td>
+    <td width="33%" valign="top">
+      <p align="center"><b>代理设置</b></p>
+      <img src="./docs/screenshots/proxy-settings.png" alt="代理设置" width="100%" />
+      <p>支持系统代理 / 不使用代理（直连） / 自定义代理（<code>http</code>、<code>https</code>、<code>socks</code>，可选认证）。代理<b>仅用于检查更新</b>，不影响打印机枚举与打印。</p>
+    </td>
+    <td width="33%" valign="top">
+      <p align="center"><b>常用操作指南</b></p>
+      <img src="./docs/screenshots/operation-guide.png" alt="常用操作指南" width="100%" />
+      <p>内置四条高频操作说明：文件追加、快捷微调、批量控制、装订顺序与重排规则，提供界面内自解释入口。</p>
+    </td>
+  </tr>
+</table>
 
-预览链路是「先把文档准备成 PDF，再由 Windows WinRT `PdfDocument` 按页渲染成 PNG」，
-所以能否预览取决于「能不能变成 PDF」，而不是「能不能打印」。
+---
 
-| 类型                      | 可预览 | 原因                                                                     |
-| ------------------------- | ------ | ------------------------------------------------------------------------ |
-| PDF                       | ✅     | 源文件本身就是 PDF，直接按页渲染                                         |
-| Word / Excel / PowerPoint | ✅     | 本机 Office COM 转 PDF 后按页渲染（转换结果按文件指纹缓存 24h）          |
-| 图片                      | ❌     | 打印走原生 GDI 位图路径，不产出分页结果；预览渲染通道只接收 PDF          |
-| 文本                      | ❌     | 交给系统关联程序排版打印，客户端无法预知真实分页，预览会与实际打印不一致 |
+## 支持格式与预览
 
-入口有两处，都指向同一个只读预览（不改任何打印设置）：
+预览链路为「先将文档准备为 PDF，再由 Windows WinRT `PdfDocument` 按页渲染为 PNG」，因此能否预览取决于能否转换为 PDF，而非能否打印。不支持预览的类型在队列行内不渲染 `👁` 按钮，改为只读的「不可预览」标记（悬停查看原因）。
 
-1. **列表行 `👁` 按钮**：一键预览，默认从第 1 页开始，左侧带页缩略图栏（见下），可翻页与缩放。
-   不支持预览的类型**不渲染该按钮**，该位置改为只读的「不可预览」标记，悬停显示具体原因。
-2. **单文件高级设置抽屉**：在「页码范围选择」里显示真实缩略图，可点缩略图放大，放大后可直接「选择此页」；
-   不支持预览的类型在此处以文字说明原因，并保留按页数勾选。
+| 类型 | 支持扩展名 | 可预览 | 打印与预览实现说明 |
+| :--- | :--- | :---: | :--- |
+| **PDF** | `.pdf` | ✅ | 进程内 WinRT/D2D 按页渲染 + GDI 打印（优先 `IPdfRendererNative` 直渲 BGRA，无 PowerShell、无临时 PNG）；源文件直接按页预览 |
+| **Word** | `.doc` `.docx` | ✅ | 优先本机 Office COM 直接打印（保留节方向），自定义页码或失败时转 PDF 打印；预览走 Office COM 转 PDF（按文件指纹缓存 24h） |
+| **Excel** | `.xls` `.xlsx` | ✅ | 优先 Excel COM 直接打印（保留工作表方向），自定义页码走 PDF；预览走 Office COM 转 PDF（缓存 24h） |
+| **PowerPoint** | `.ppt` `.pptx` | ✅ | 优先 PowerPoint COM 直接打印（保留幻灯片方向），自定义页码走 PDF；预览走 Office COM 转 PDF（缓存 24h） |
+| **图片** | `.png` `.jpg` `.jpeg` `.jpe` `.jfif` `.bmp` `.dib` `.tif` `.tiff` `.gif` `.webp` `.ico` `.heic` `.heif` `.avif` `.emf` `.wmf` | ❌ | 原生 GDI 位图打印，保持源方向并按比例铺满纸张（HEIC/AVIF 等依赖系统编解码器）；不产出分页结果，暂不走 PDF 预览通道 |
+| **文本** | `.txt` `.log` `.md` | ❌ | 通过系统关联程序 `printto` 排版打印，客户端无法预知真实分页，避免预览与实际打印不一致 |
 
-### 预览弹窗的左侧缩略图导航
+<details>
+<summary><b>展开查看：完整功能模块清单</b></summary>
 
-![预览弹窗的左侧缩略图栏](docs/screenshots/preview-page-rail.png)
+<br />
 
-预览弹窗按阅读器的方式组织：整块弹窗只有一个页面舞台（不再在弹窗里再套一层带边框的卡片），
-左侧是页缩略图栏，右侧是当前页。控件都跟着页面走：
+| 模块 | 能力 |
+| :--- | :--- |
+| **文件入口** | 拖放文件/文件夹、页面内选择文件或文件夹、Windows 资源管理器经典右键菜单、右键“发送到”、命令行参数；多入口均为**追加**语义，不覆盖已有队列 |
+| **批量队列** | 内存队列（重启清空）、文件类型徽章、逐项页数统计、批次页数汇总、单项失败不阻断整批 |
+| **队列状态** | 待打印 / 分析中（探测页数）/ 就绪 / 打印中 / 成功 / 失败 / 跳过 |
+| **排序与整理** | 按文件名（自然排序，与资源管理器一致）、修改时间、创建时间正序/反序；也可拖拽行首手柄手动排序，手动排序后不再自动重排 |
+| **打印参数** | 公共默认设置 + 单文件覆盖：色彩模式（黑白/彩色）、单双面与翻转（单面/双面长边/双面短边）、份数、页码范围、纸张来源（驱动实名进纸盒，可自填纸型标注） |
+| **批量设置** | 勾选文件后整体应用色彩、单双面、份数、纸张来源，或批量删除；未勾选时作用于全部文件 |
+| **页码范围** | 全部页 / 仅奇数页 / 仅偶数页 / 自定义；自定义表达式形如 `1,3,5-8`，1 起计、去重升序、越界校验 |
+| **逐页预览** | 行内 `👁` 快速预览（单页舞台 + 左侧缩略图栏 + 内联页码 + 浮动缩放）+ 单文件抽屉真实缩略图网格，只读不修改打印设置 |
+| **打印设备** | Win32 枚举系统打印机、默认打印机、在线/离线与就绪状态、彩色/双面/纸盒能力读取，支持中途切换设备 |
+| **执行与结果** | 按能力校验后下发；成功/失败/跳过汇总，可**仅重试失败项**，可清空批次 |
+| **更新与网络** | 读取 GitHub Release 最新稳定版、下载并安装（带进度事件）、打开下载页兜底；代理支持系统代理/不使用/自定义三态 |
+| **系统集成** | NSIS 安装包注册文件与文件夹经典右键菜单、创建“发送到”快捷方式；单实例运行，二次启动把文件追加到已运行窗口 |
 
-- **页码与翻页（页面内联）**：舞台顶部一行 `页码：[12] / 22  ‹  ›`。可直接输入页码回车跳转（越界自动钳制到首/末页），
-  也可点箭头或按键盘 `←` / `→`（含 `PageUp` / `PageDown`）连翻；箭头在首页/末页自动禁用。
-- **缩放（钉在右下角）**：缩放胶囊绝对定位在页面可视区的右下角——**滚动页面时它不动**，也不占文档流（内容从下方经过，不会被挤窄）；`100%` 可用 `−/+` 按 25% 步进（50%–200%），⤢ 一键还原 100%。
-- **点击跳页**：点任一缩略图即跳到该页，大图与页码同步；当前页在缩略图栏里高亮（蓝色描边 + 加粗页码）。
-- **跟随翻页**：翻页时缩略图栏会自动把当前页滚进可视区。
-- **快速展开收起**：栏头 `«` 收起为一条窄轨（34px），点窄轨即展开（132px），只过渡宽度，页面不被遮住；收起后不再渲染任何缩略图。
-- **按需渲染**：缩略图用 `IntersectionObserver` 按可视区懒加载，几十页文档也只在滚到的位置请求渲染；单页渲染失败可在缩略图上点一次重试。
+</details>
 
-### 扩展图片/文本预览的路径
+---
 
-- **图片**：`src-tauri/src/documents/image_print.rs` 已能解码为 BGRA 像素，新增一个
-  `render_image_preview` 命令直接输出 PNG（不经过 PDF），前端把 `kind === 'image'` 接入
-  `usePageImageLoader` 即可，页码恒为 1。
-- **文本**：需要先按固定字体与页边距做一次排版估算（或调用系统「打印到 PDF」生成真实分页），
-  再喂给现有 PDF 渲染通道；只有「打印到 PDF」方案能与实际打印完全一致。
-- 两条路径都需要同步放开 `src-tauri/src/documents/preview.rs` 的
-  `DocumentKind::Image | Text` 分支，并更新 `src/domain/previewSupport.ts` 的判定。
+## 重要限制
 
-## 支持格式
+> [!NOTE]
+> 以下为当前版本的已知边界与行为约定，使用前请留意：
 
-| 类型       | 扩展名                                                                                          | 说明                                                                                                 |
-| ---------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| PDF        | `.pdf`                                                                                        | 进程内 WinRT/D2D 按页渲染 + GDI 打印：优先 IPdfRendererNative 直渲 BGRA（无 PowerShell、无临时 PNG） |
-| 图片       | `.png .jpg .jpeg .jpe .jfif .bmp .dib .tif .tiff .gif .webp .ico .heic .heif .avif .emf .wmf` | 原生 GDI 打印：保持源方向、按比例铺满纸张（HEIC/AVIF 等依赖系统编解码器）                            |
-| 文本       | `.txt .log .md`                                                                               | printto                                                                                              |
-| Word       | `.doc .docx`                                                                                  | 优先 Office COM 直接打印（保留节方向）；失败再转 PDF 原生打印                                        |
-| Excel      | `.xls .xlsx`                                                                                  | 优先 Excel COM 直接打印（保留工作表方向）；自定义页码走 PDF                                          |
-| PowerPoint | `.ppt .pptx`                                                                                  | 优先 PowerPoint COM 直接打印（保留幻灯片方向）；自定义页码走 PDF                                     |
+1. **自定义页码范围**：PDF / Office 会先抽取选定页生成临时 PDF 再打印；图片与文本不支持自定义页码。
+2. **能力强校验**：颜色、双面与纸张来源在执行前按打印机实测能力校验，不支持时直接阻止，不静默降级。
+3. **文本文件限制**：文本由系统关联程序打印，客户端无法控制单双面与色彩，队列中标注为“单面（类型限制）”。
+4. **Windows 11 右键菜单**：暂未实现 Win11 现代一级右键菜单，安装后提供经典“显示更多选项”右键菜单与“发送到”。
+5. **应用更新方式**：读取 GitHub Release 并下载 NSIS 安装包，启动安装程序后退出应用；签名静默安装可在配置 CI 签名密钥后升级。
+6. **Office 依赖**：Word / Excel / PowerPoint 打印依赖本机桌面版 Office；仅有关联程序时能力不完整并会提示确认，自定义页码必须能够成功转为 PDF。
+7. **内存态队列**：队列仅驻留内存，应用重启后自动清空，不持久化待打印任务。
+8. **纸张来源（纸盒）**：编号由打印机驱动上报，同一台设备的不同驱动编号体系不同；切换打印机后按新驱动列表重新校验。文本文件走关联程序，指定纸盒会被阻止；Office 指定纸盒时强制改走 PDF 路径。驱动自带「自动选择」时，它与「跟随打印机默认」合并成下拉里的同一项（也是缺省值），菜单里不会出现两个「自动」，也不会出现「默认值不在菜单里」的错位。驱动**不提供**「哪个纸盒装什么纸」的对应关系（DEVMODE 私有区、注册表 `TrayFormQueueProp`、PrintTicket 约束均为空），因此纸型标注由用户按需自填：填过才显示「纸盘2 · A4」，标注按打印机名隔离，换设备不串，不填就只显示驱动名。
 
-## 重要限制（首版）
+---
 
-1. **自定义页码范围**：PDF/Office 会先抽取选定页生成临时 PDF 再打印；图片/文本不支持自定义页码。
-2. **颜色/双面**会在执行前按打印机能力校验；不支持则阻止，不静默降级。
-3. **文本文件**由系统关联程序打印，客户端无法控制单双面与色彩，队列中标注为“单面（类型限制）”。
-4. **Windows 11 现代一级右键菜单**未实现；安装后提供经典“显示更多选项”菜单与“发送到”。
-5. **更新**：读取 GitHub Release 并下载 NSIS 安装包，启动安装程序后退出应用；签名静默安装可在配置 CI 签名密钥后升级。
-6. **Office** 依赖桌面版 Word/Excel/PowerPoint；仅有关联程序时能力不完整，会提示用户确认。自定义页码必须能成功转 PDF。
-7. **队列内存态**：应用重启后队列清空（重启即重置，不持久化待打印任务）。
+## 开发构建
 
-## 开发
+项目采用 **Rsbuild + React + Ant Design** 前端与 **Tauri 2** 原生壳（Win32 / WinRT）。生产 UI 设计规范见 [`docs/design-system.md`](./docs/design-system.md) 与 `prototypes/`。
+
+### 环境与命令
+
+工具链要求：**Node 22+** / `npm` / **Rust 1.97.1**（见 [`rust-toolchain.toml`](./rust-toolchain.toml)）。
 
 ```bash
-# 工具链
-# Node 22+ / npm / Rust 1.97.1（见 rust-toolchain.toml）
-
+# 安装依赖与前端开发
 npm install
 npm run dev
 
 # 原生打印机探针
-npm run printer:probe
+npm run printer:probe          # 全量 JSON，含每台设备的 paperSources
+npm run printer:probe -- bins  # 可读纸盒清单（省略打印机名时用默认打印机）
 
-# 桌面开发
+# 桌面端开发
 npm run tauri:dev
 
-# 测试与构建
+# 代码检查、测试与打包
 npm run lint
 npm test
 npm run build
@@ -169,11 +219,21 @@ cargo test --manifest-path src-tauri/Cargo.toml
 npm run tauri:build
 ```
 
-## 设计
+<details>
+<summary><b>开发者参考：扩展图片 / 文本预览的实现路径</b></summary>
 
-生产 UI 采用原型方向 A“明亮精密工作台”，见 `docs/design-system.md` 与 `prototypes/`。
+<br />
 
-## 文档维护约束（强制）
+- **图片**：`src-tauri/src/documents/image_print.rs` 已能解码为 BGRA 像素，新增一个 `render_image_preview` 命令直接输出 PNG（不经过 PDF），前端把 `kind === 'image'` 接入 `usePageImageLoader` 即可，页码恒为 1。
+- **文本**：需要先按固定字体与页边距做一次排版估算（或调用系统「打印到 PDF」生成真实分页），再喂给现有 PDF 渲染通道；只有「打印到 PDF」方案能与实际打印完全一致。
+- 两条路径都需要同步放开 `src-tauri/src/documents/preview.rs` 的 `DocumentKind::Image | Text` 分支，并更新 `src/domain/previewSupport.ts` 的判定。
+
+</details>
+
+<details>
+<summary><b>文档维护约束（强制，面向所有提交者）</b></summary>
+
+<br />
 
 README 是本项目的功能契约。**功能与文档必须同源**，以下规则对任何提交者生效：
 
@@ -183,32 +243,23 @@ README 是本项目的功能契约。**功能与文档必须同源**，以下规
    - 文件名保持 kebab-case 语义命名（如 `main-workspace.png`、`file-settings.png`），并在 README 中就近引用；
    - 界面出现重大改版时，先替换截图再合入，避免文档展示过期界面。
 3. **失效即改写**：功能被移除或行为改变时，README 中描述该功能的段落与「重要限制」条目必须改写或删除，不允许保留旧描述；限制被解除时同步删除对应限制条目，而不是留着“以后会做”。
-4. **能力描述不得超前**：README 只写已实现且可复现的能力；规划中的能力写在 issues 或设计文档，不进入 README 的「功能概览」「已确认能力」。
+4. **能力描述不得超前**：README 只写已实现且可复现的能力；规划中的能力写在 issues 或设计文档，不进入 README 的功能描述。
 5. **版本号不硬编码**：README 不写具体版本号，版本以 `package.json` 与 `src-tauri/tauri.conf.json` 为准，避免版本漂移。
 6. **提交前自检**：① 变更是否改变用户可见行为？② 若是，README 对应章节是否已更新？③ 涉及界面是否已替换 `docs/screenshots/` 截图？三问答“否/未更新”即不得合入。
+
+</details>
+
+---
 
 ## 许可证
 
 **非商业使用许可（Noncommercial License）** — 本项目仅授权非商业用途，商业使用需取得仓库所有者书面授权。版权归仓库所有者所有。
 
-### 允许
+- **允许**：个人学习、研究、技术验证与自用；非营利性教学、评估与安全审计；在完整保留本许可与版权声明的前提下复制、修改、分发。
+- **禁止**：销售、收费分发，或作为付费/托管服务（含 SaaS、在线打印平台）的一部分提供；集成进以营利为目的的产品、硬件捆绑销售或商业外包交付；企业内部生产环境使用及其他直接或间接产生商业收益的使用；移除、修改或隐藏本许可与版权声明。
+- **其他**：商业授权请联系仓库所有者单独协商；本软件按“现状”提供，不附带任何明示或默示担保，使用风险由使用者自行承担。条款细节参照 [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0/)。
 
-- 个人学习、研究、技术验证与自用
-- 非营利性教学、评估与安全审计
-- 在完整保留本许可与版权声明的前提下复制、修改、分发
-
-### 禁止
-
-- 销售、收费分发，或作为付费/托管服务（含 SaaS、在线打印平台）的一部分提供
-- 集成进以营利为目的的产品、硬件捆绑销售或商业外包交付
-- 企业内部生产环境使用，及其他直接或间接产生商业收益的使用
-- 移除、修改或隐藏本许可与版权声明
-
-### 其他
-
-- 商业授权：请联系仓库所有者单独协商。
-- 免责：本软件按“现状”提供，不附带任何明示或默示担保；因使用本软件造成的任何损失由使用者自行承担。
-- 条款细节参照 [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0/)；如需完整法律文本，可据此增补 `LICENSE` 文件。
+---
 
 ## Star 历史
 

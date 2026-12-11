@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" fill="none">
+  <defs>
+    <linearGradient id="bgDark" x1="0" y1="0" x2="1280" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0D1117" />
+      <stop offset="65%" stop-color="#111827" />
+      <stop offset="100%" stop-color="#13203B" />
+    </linearGradient>
+    <pattern id="gridDark" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#243247" stroke-width="0.8" stroke-opacity="0.45" />
+    </pattern>
+    <linearGradient id="iconBgDark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1B2845" />
+      <stop offset="100%" stop-color="#141E33" />
+    </linearGradient>
+    <linearGradient id="printerBodyDark" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#3B82F6" />
+      <stop offset="100%" stop-color="#1D4ED8" />
+    </linearGradient>
+    <filter id="cardShadowDark" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="10" stdDeviation="16" flood-color="#000000" flood-opacity="0.45" />
+    </filter>
+    <filter id="iconShadowDark" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="6" stdDeviation="12" flood-color="#2563EB" flood-opacity="0.28" />
+    </filter>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="1" y="1" width="1278" height="318" rx="12" fill="url(#bgDark)" stroke="#243247" stroke-width="1.5" />
+  <rect x="1" y="1" width="1278" height="318" rx="12" fill="url(#gridDark)" />
+
+  <!-- Top precision accent bar -->
+  <rect x="1" y="1" width="1278" height="4" rx="2" fill="#3B82F6" fill-opacity="0.9" />
+
+  <!-- Left: App Icon -->
+  <g transform="translate(64, 96)" filter="url(#iconShadowDark)">
+    <g transform="scale(0.21875)">
+      <rect width="512" height="512" rx="108" fill="url(#iconBgDark)" stroke="#2D4163" stroke-width="8" />
+      <rect x="100" y="180" width="312" height="200" rx="24" fill="url(#printerBodyDark)" />
+      <rect x="150" y="90" width="212" height="140" rx="16" fill="#F1F5F9" />
+      <rect x="130" y="310" width="252" height="130" rx="16" fill="#F1F5F9" />
+      <rect x="175" y="335" width="180" height="12" rx="6" fill="#94A3B8" />
+      <rect x="175" y="360" width="140" height="12" rx="6" fill="#94A3B8" />
+      <rect x="175" y="385" width="160" height="12" rx="6" fill="#94A3B8" />
+      <rect x="175" y="135" width="150" height="8" rx="4" fill="#CBD5E1" />
+      <rect x="175" y="155" width="120" height="8" rx="4" fill="#CBD5E1" />
+      <rect x="175" y="175" width="130" height="8" rx="4" fill="#CBD5E1" />
+      <circle cx="380" cy="240" r="14" fill="#22C55E" />
+      <circle cx="380" cy="240" r="9" fill="#86EFAC" />
+      <rect x="370" y="265" width="20" height="8" rx="4" fill="#FFFFFF" opacity="0.9" />
+    </g>
+  </g>
+
+  <!-- Left: Brand Typography -->
+  <g transform="translate(204, 72)">
+    <!-- Eyebrow -->
+    <rect x="0" y="0" width="246" height="24" rx="4" fill="#172554" stroke="#2563EB" stroke-opacity="0.55" stroke-width="1" />
+    <circle cx="12" cy="12" r="3.5" fill="#60A5FA" />
+    <text x="24" y="16" font-family="'Consolas', 'SFMono-Regular', monospace" font-size="11.5" font-weight="700" letter-spacing="0.8" fill="#93C5FD">WINDOWS PRINT WORKBENCH</text>
+
+    <!-- Title -->
+    <text x="0" y="76" font-family="'Segoe UI Variable', 'Segoe UI', 'Microsoft YaHei UI', -apple-system, sans-serif" font-size="46" font-weight="700" letter-spacing="-0.8" fill="#F8FAFC">PrintAssist</text>
+    <text x="252" y="73" font-family="'Segoe UI Variable', 'Microsoft YaHei UI', 'PingFang SC', sans-serif" font-size="22" font-weight="600" fill="#94A3B8">打印助手</text>
+
+    <!-- Subtitle -->
+    <text x="0" y="114" font-family="'Segoe UI Variable', 'Microsoft YaHei UI', 'PingFang SC', sans-serif" font-size="16.5" fill="#CBD5E1">面向 Windows 的批量文件打印控制工作台，高效处理多格式打印任务</text>
+
+    <!-- Feature Chips -->
+    <g transform="translate(0, 140)">
+      <rect x="0" y="0" width="132" height="30" rx="4" fill="#161F30" stroke="#2B3B55" stroke-width="1" />
+      <circle cx="15" cy="15" r="3.5" fill="#60A5FA" />
+      <text x="27" y="19.5" font-family="'Segoe UI', 'Microsoft YaHei UI', sans-serif" font-size="12.5" font-weight="600" fill="#E2E8F0">多入口追加队列</text>
+
+      <rect x="142" y="0" width="120" height="30" rx="4" fill="#161F30" stroke="#2B3B55" stroke-width="1" />
+      <circle cx="157" cy="15" r="3.5" fill="#34D399" />
+      <text x="169" y="19.5" font-family="'Segoe UI', 'Microsoft YaHei UI', sans-serif" font-size="12.5" font-weight="600" fill="#E2E8F0">真实逐页预览</text>
+
+      <rect x="272" y="0" width="120" height="30" rx="4" fill="#161F30" stroke="#2B3B55" stroke-width="1" />
+      <circle cx="287" cy="15" r="3.5" fill="#FBBF24" />
+      <text x="299" y="19.5" font-family="'Segoe UI', 'Microsoft YaHei UI', sans-serif" font-size="12.5" font-weight="600" fill="#E2E8F0">硬件能力校验</text>
+    </g>
+  </g>
+
+  <!-- Right: Precision Print Queue Schematic -->
+  <g transform="translate(784, 52)" filter="url(#cardShadowDark)">
+    <rect x="0" y="0" width="432" height="216" rx="8" fill="#161B22" stroke="#2B3B55" stroke-width="1.2" />
+
+    <!-- Header bar -->
+    <path d="M 1 8 Q 1 1 8 1 L 424 1 Q 431 1 431 8 L 431 38 L 1 38 Z" fill="#1B2332" />
+    <line x1="0" y1="38" x2="432" y2="38" stroke="#2B3B55" stroke-width="1" />
+    <circle cx="18" cy="19.5" r="4" fill="#60A5FA" />
+    <text x="30" y="23.5" font-family="'Consolas', 'SFMono-Regular', monospace" font-size="11.5" font-weight="700" fill="#F1F5F9">BATCH QUEUE</text>
+    <rect x="334" y="10" width="82" height="19" rx="3" fill="#172554" />
+    <text x="344" y="23" font-family="'Consolas', 'SFMono-Regular', monospace" font-size="10.5" font-weight="700" fill="#93C5FD">3 FILES · 24P</text>
+
+    <!-- Row 1: PDF -->
+    <g transform="translate(14, 50)">
+      <rect x="0" y="0" width="404" height="42" rx="4" fill="#1C2433" stroke="#293548" stroke-width="1" />
+      <rect x="10" y="11" width="38" height="20" rx="3" fill="#451A22" />
+      <text x="19" y="25" font-family="'Consolas', monospace" font-size="10.5" font-weight="700" fill="#FCA5A5">PDF</text>
+      <text x="58" y="25.5" font-family="'Segoe UI', 'Microsoft YaHei UI', sans-serif" font-size="12.5" font-weight="600" fill="#F1F5F9">技术方案评审稿.pdf</text>
+      <rect x="228" y="11" width="66" height="20" rx="3" fill="#172554" />
+      <text x="237" y="24.5" font-family="'Segoe UI', 'Microsoft YaHei UI', sans-serif" font-size="10.5" font-weight="600" fill="#93C5FD">双面长边</text>
+      <circle cx="332" cy="21" r="3.5" fill="#34D399" />
+      <text x="342" y="25" font-family="'Segoe UI', 'Microsoft YaHei UI', sans-serif" font-size="11.5" font-weight="600" fill="#34D399">就绪 · 12页</text>
+    </g>
+
+    <!-- Row 2: DOCX -->
+    <g transform="translate(14, 100)">
+      <rect x="0" y="0" width="404" height="42" rx="4" fill="#172554" fill-opacity="0.55" stroke="#3B82F6" stroke-opacity="0.6" stroke-width="1" />
+      <rect x="10" y="11" width="38" height="20" rx="3" fill="#1E3A8A" />
+      <text x="15" y="25" font-family="'Consolas', monospace" font-size="10.5" font-weight="700" fill="#93C5FD">DOCX</text>
+      <text x="58" y="25.5" font-family="'Segoe UI', 'Microsoft YaHei UI', sans-serif" font-size="12.5" font-weight="600" fill="#F8FAFC">项目验收报告.docx</text>
+      <rect x="228" y="11" width="66" height="20" rx="3" fill="#1F2937" stroke="#374151" stroke-width="1" />
+      <text x="237" y="24.5" font-family="'Segoe UI', 'Microsoft YaHei UI', sans-serif" font-size="10.5" font-weight="600" fill="#CBD5E1">黑白 · 2份</text>
+      <circle cx="332" cy="21" r="3.5" fill="#60A5FA" />
+      <text x="342" y="25" font-family="'Segoe UI', 'Microsoft YaHei UI', sans-serif" font-size="11.5" font-weight="600" fill="#60A5FA">打印中</text>
+    </g>
+
+    <!-- Row 3: XLSX -->
+    <g transform="translate(14, 150)">
+      <rect x="0" y="0" width="404" height="42" rx="4" fill="#1C2433" stroke="#293548" stroke-width="1" />
+      <rect x="10" y="11" width="38" height="20" rx="3" fill="#12382B" />
+      <text x="15" y="25" font-family="'Consolas', monospace" font-size="10.5" font-weight="700" fill="#6EE7B7">XLSX</text>
+      <text x="58" y="25.5" font-family="'Segoe UI', 'Microsoft YaHei UI', sans-serif" font-size="12.5" font-weight="600" fill="#F1F5F9">设备清单汇总.xlsx</text>
+      <rect x="228" y="11" width="66" height="20" rx="3" fill="#422B0A" />
+      <text x="238" y="24.5" font-family="'Consolas', 'Microsoft YaHei UI', sans-serif" font-size="10.5" font-weight="600" fill="#FCD34D">页码 1-4</text>
+      <circle cx="332" cy="21" r="3.5" fill="#34D399" />
+      <text x="342" y="25" font-family="'Segoe UI', 'Microsoft YaHei UI', sans-serif" font-size="11.5" font-weight="600" fill="#34D399">已完成</text>
+    </g>
+
+    <!-- Footer meta -->
+    <text x="16" y="207" font-family="'Consolas', 'SFMono-Regular', monospace" font-size="10" fill="#64748B">Win32 Native Print · WinRT PDF Preview · Tauri 2</text>
+  </g>
+</svg>
