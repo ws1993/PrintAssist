@@ -500,3 +500,45 @@ pub async fn probe_document_info(path: String) -> Result<DocumentProbeResult, St
 pub fn validate_supported_path(path: String) -> bool {
     is_supported_file(PathBuf::from(path).as_path())
 }
+
+#[derive(serde::Serialize)]
+pub struct FileTimeInfo {
+    pub path: String,
+    pub modified_at: Option<i64>,
+    pub created_at: Option<i64>,
+}
+
+fn system_time_to_millis(value: std::io::Result<std::time::SystemTime>) -> Option<i64> {
+    value
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis() as i64)
+}
+
+/// Read file modified/created timestamps (ms since epoch) for queue sorting.
+#[tauri::command]
+pub async fn probe_file_times(paths: Vec<String>) -> Result<Vec<FileTimeInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        paths
+            .into_iter()
+            .map(|path| {
+                let metadata = std::fs::metadata(&path).ok();
+                let (modified_at, created_at) = match metadata {
+                    Some(metadata) => (
+                        system_time_to_millis(metadata.modified()),
+                        system_time_to_millis(metadata.created()),
+                    ),
+                    None => (None, None),
+                };
+                FileTimeInfo {
+                    path,
+                    modified_at,
+                    created_at,
+                }
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map(|result| Ok(result))
+    .map_err(|error| format!("probe file times task failed: {error}"))?
+}

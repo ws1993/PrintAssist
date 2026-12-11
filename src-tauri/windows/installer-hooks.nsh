@@ -1,4 +1,4 @@
-; Static shell verbs for classic context menu / "Show more options".
+﻿; Static shell verbs for classic context menu / "Show more options".
 ; Modern Windows 11 top-level menu requires a separate COM sparse package.
 
 !macro NSIS_HOOK_POSTINSTALL
