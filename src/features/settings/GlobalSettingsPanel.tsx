@@ -1,8 +1,17 @@
 import { ChevronDown, HardDrive, Printer, Sliders } from 'lucide-react';
 import { useState } from 'react';
+import { Input } from 'antd';
+import type { PaperSourceLabelMap } from '../../domain/paperSourceLabels';
+import { MAX_PAPER_SOURCE_LABEL_LENGTH } from '../../domain/paperSourceLabels';
 import type { SystemPrinter } from '../../shared/contracts/printer';
 import type { ColorMode, FlipMode, PrintSettings, SidesMode } from '../../domain/printSettings';
-import { evaluateSettingAvailability } from '../../domain/printSettings';
+import {
+  buildPaperSourceChoices,
+  describePaperSource,
+  evaluateSettingAvailability,
+  resolvePaperSourceAvailability,
+  resolvePaperSourceChoiceCode,
+} from '../../domain/printSettings';
 import { FloatingSelect } from '../../components/FloatingSelect';
 
 interface GlobalSettingsPanelProps {
@@ -13,6 +22,9 @@ interface GlobalSettingsPanelProps {
   effectiveSettings: PrintSettings;
   loadingPrinters: boolean;
   onChange: (nextSettings: PrintSettings) => void;
+  /** 用户自填的纸盒纸型标注，按打印机隔离。 */
+  paperSourceLabels: PaperSourceLabelMap;
+  onPaperSourceLabelChange: (code: number, label: string) => void;
 }
 
 function describePrinterState(printer: SystemPrinter): string {
@@ -28,9 +40,33 @@ export function GlobalSettingsPanel({
   effectiveSettings,
   loadingPrinters,
   onChange,
+  paperSourceLabels,
+  onPaperSourceLabelChange,
 }: GlobalSettingsPanelProps) {
   const selectedPrinter = printers.find((printer) => printer.name === settings.printerName);
   const availability = evaluateSettingAvailability(selectedPrinter);
+
+  const autoPaperSourceValue = 'auto';
+  const paperSourceAvailability = resolvePaperSourceAvailability({ printer: selectedPrinter });
+  const paperSourceChoices = buildPaperSourceChoices(selectedPrinter, paperSourceLabels);
+  const paperSourceSelectOptions = paperSourceChoices.map((choice) => ({
+    value: choice.code === null ? autoPaperSourceValue : String(choice.code),
+    label: choice.label,
+  }));
+  // 当前值必须能在选项里找到对应项，否则下拉会显示一个菜单里不存在的值。
+  const paperSourceChoiceCode = resolvePaperSourceChoiceCode(
+    selectedPrinter,
+    settings.paperSource,
+  );
+  const paperSourceSelectValue =
+    paperSourceChoiceCode === null ? autoPaperSourceValue : String(paperSourceChoiceCode);
+  const paperSourceCount = selectedPrinter?.paperSources.length ?? 0;
+  const handleSelectPaperSource = (value: string) => {
+    onChange({
+      ...settings,
+      paperSource: value === autoPaperSourceValue ? null : Number(value),
+    });
+  };
   const showFlipOptions =
     effectiveSettings.sidesMode === 'duplex' && availability.duplexEnabled;
   const showColorHint = Boolean(selectedPrinter) && !availability.colorEnabled;
@@ -137,7 +173,11 @@ export function GlobalSettingsPanel({
             >
               {availability.duplexEnabled ? '✓' : '✕'} 双面翻转
             </span>
-            <span className="cap-pill supported">✓ A4 / A3 纸盒</span>
+            <span
+              className={`cap-pill ${paperSourceCount > 0 ? 'supported' : 'unsupported'}`}
+            >
+              {paperSourceCount > 0 ? `✓ ${paperSourceCount} 个纸盒` : '✕ 无纸盒信息'}
+            </span>
           </div>
         </div>
 
@@ -254,6 +294,53 @@ export function GlobalSettingsPanel({
               <span className="field-hint">
                 当前打印机不支持硬件双面
               </span>
+            )}
+          </div>
+
+          {/* 纸张来源（纸盒） */}
+          <div className="setting-item">
+            <div className="setting-label-row">
+              <span>纸张来源</span>
+              <span className="setting-sub-hint">
+                {describePaperSource(selectedPrinter, settings.paperSource, paperSourceLabels)}
+              </span>
+            </div>
+            {paperSourceChoices.length === 0 ? (
+              <span className="field-hint">
+                {paperSourceAvailability.reason ?? '当前打印机未上报纸盒'}
+              </span>
+            ) : (
+              <FloatingSelect
+                value={paperSourceSelectValue}
+                options={paperSourceSelectOptions}
+                onSelect={handleSelectPaperSource}
+                ariaLabel="纸张来源"
+                triggerClassName="printer-selector-btn"
+                triggerTitle="选择进纸盒"
+                triggerContent={
+                  <span className="printer-active-name">
+                    {describePaperSource(selectedPrinter, settings.paperSource, paperSourceLabels)}
+                  </span>
+                }
+              />
+            )}
+            {settings.paperSource !== null && paperSourceAvailability.enabled && (
+              <div className="paper-source-label-row">
+                <span className="setting-sub-hint">纸型标注</span>
+                <Input
+                  size="small"
+                  style={{ fontSize: 12 }}
+                  maxLength={MAX_PAPER_SOURCE_LABEL_LENGTH}
+                  placeholder="选填，如 A4"
+                  value={paperSourceLabels[String(settings.paperSource)] ?? ''}
+                  onChange={(event) =>
+                    onPaperSourceLabelChange(
+                      settings.paperSource as number,
+                      event.target.value,
+                    )
+                  }
+                />
+              </div>
             )}
           </div>
 

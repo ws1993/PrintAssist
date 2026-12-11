@@ -1,4 +1,5 @@
-import type { SystemPrinter } from '../shared/contracts/printer';
+import type { PaperSource, SystemPrinter } from '../shared/contracts/printer';
+import type { PaperSourceLabelMap } from './paperSourceLabels';
 import { parsePageRangeExpression, type PageRangeInput } from './pageRange';
 
 
@@ -13,6 +14,8 @@ export interface PrintSettings {
   flipMode: FlipMode;
   copies: number;
   pageRange: PageRangeInput;
+  /** 选中的纸盒编号；null 表示不干预，沿用驱动默认 */
+  paperSource: number | null;
 }
 
 export interface FileSettingsOverride {
@@ -21,6 +24,8 @@ export interface FileSettingsOverride {
   flipMode?: FlipMode;
   copies?: number;
   pageRange?: PageRangeInput;
+  /** null 表示显式改回「随打印机默认」 */
+  paperSource?: number | null;
 }
 
 export function createDefaultGlobalSettings(printerName = ''): PrintSettings {
@@ -34,6 +39,7 @@ export function createDefaultGlobalSettings(printerName = ''): PrintSettings {
       mode: 'all',
       expression: '',
     },
+    paperSource: null,
   };
 }
 
@@ -102,6 +108,7 @@ export function parseStoredGlobalSettings(
           ? pageRangeRecord.expression
           : fallback.pageRange.expression,
     },
+    paperSource: parsePaperSource(record.paperSource, fallback.paperSource),
   };
 }
 
@@ -116,6 +123,10 @@ export function mergePrintSettings(
     flipMode: fileOverride.flipMode ?? globalSettings.flipMode,
     copies: fileOverride.copies ?? globalSettings.copies,
     pageRange: fileOverride.pageRange ?? globalSettings.pageRange,
+    paperSource:
+      fileOverride.paperSource !== undefined
+        ? fileOverride.paperSource
+        : globalSettings.paperSource,
   };
 }
 
@@ -242,6 +253,19 @@ export function sanitizeSettingsForPrinter(
     nextSettings.sidesMode = 'simplex';
   }
 
+  // 换打印机后旧编号在新驱动里可能指向别的纸盒，直接清空；
+  // 驱动自带的自动项等价于「跟随打印机默认」，也回落成 null，别把不在菜单里的编号存下来。
+  if (printer && nextSettings.paperSource !== null) {
+    const exists = printer.paperSources.some(
+      (source) => source.code === nextSettings.paperSource,
+    );
+    const isAutomatic =
+      findAutomaticPaperSource(printer)?.code === nextSettings.paperSource;
+    if (!exists || isAutomatic) {
+      nextSettings.paperSource = null;
+    }
+  }
+
   return nextSettings;
 }
 
@@ -320,5 +344,130 @@ export function calculateBatchMetrics(
     colorFilesCount,
     monochromeFilesCount,
   };
+}
+
+/** 纸盒编号合法范围：驱动的 DMBIN 是无符号 16 位。 */
+function parsePaperSource(value: unknown, fallbackValue: number | null): number | null {
+  if (value === null) return null;
+  if (typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 0xffff) {
+    return value;
+  }
+  return fallbackValue;
+}
+
+export interface PaperSourceAvailability {
+  enabled: boolean;
+  reason?: string;
+}
+
+/**
+ * 纸盒可用性 = 驱动上报了纸盒 且 文件类型能下发。
+ * 文本与未知类型走关联程序，DEVMODE 不在我们手里。
+ */
+export function resolvePaperSourceAvailability(options: {
+  printer: SystemPrinter | undefined;
+  kind?: string;
+}): PaperSourceAvailability {
+  if (!options.printer) {
+    return { enabled: false, reason: '尚未选择打印机' };
+  }
+  if (options.printer.paperSources.length === 0) {
+    return { enabled: false, reason: '当前打印机未上报纸盒' };
+  }
+  if (options.kind === 'text' || options.kind === 'unknown') {
+    return { enabled: false, reason: '文本文件由关联程序打印，无法指定纸盒' };
+  }
+  return { enabled: true };
+}
+
+/** 未指定纸盒时的文案：不干预，交给打印机自己的设置。 */
+export const FOLLOW_PRINTER_DEFAULT_LABEL = '跟随打印机默认';
+
+/** 驱动条目名称是否表示「自动选择」：中文看“自动”，英文看 auto。 */
+export function isAutomaticPaperSource(name: string): boolean {
+  const normalized = name.trim().toLowerCase();
+  return normalized.includes('自动') || normalized.includes('auto');
+}
+
+/** 驱动上报的自动进纸项；驱动没上报时 undefined。 */
+export function findAutomaticPaperSource(
+  printer: SystemPrinter | undefined,
+): PaperSource | undefined {
+  return printer?.paperSources.find((source) => isAutomaticPaperSource(source.name));
+}
+
+/** 驱动是否已上报自动项。 */
+export function hasAutomaticPaperSource(printer: SystemPrinter | undefined): boolean {
+  return findAutomaticPaperSource(printer) !== undefined;
+}
+
+export interface PaperSourceChoice {
+  /** null 表示不干预（跟随打印机默认），始终是菜单第一项，也是缺省值。 */
+  code: number | null;
+  label: string;
+}
+
+/**
+ * 下拉可选项。
+ *
+ * 驱动自带的自动项与「跟随打印机默认」是同一件事，合并成一项 null：
+ * 菜单里只有一份「自动」，缺省值、选中态、可选项都落在同一个键上，
+ * 不会再出现「菜单里没有它，却仍被选中」的错位。
+ */
+export function buildPaperSourceChoices(
+  printer: SystemPrinter | undefined,
+  labels: PaperSourceLabelMap = {},
+): PaperSourceChoice[] {
+  const sources = printer?.paperSources ?? [];
+  if (sources.length === 0) return [];
+
+  const automatic = findAutomaticPaperSource(printer);
+  const manualChoices: PaperSourceChoice[] = sources
+    .filter((source) => source !== automatic)
+    .map((source) => ({
+      code: source.code,
+      label: formatPaperSourceName(source.name, labels[String(source.code)]),
+    }));
+
+  return [
+    // 自动项不拼标注：它表示「由驱动挑」，没有固定纸型。
+    { code: null, label: automatic?.name ?? FOLLOW_PRINTER_DEFAULT_LABEL },
+    ...manualChoices,
+  ];
+}
+
+/**
+ * 把设置里的纸盒编号落到下拉项上：驱动自动项的编号（含旧版本存下的数据）一律回落到 null，
+ * 保证控件当前值永远能在选项里找到对应项。
+ */
+export function resolvePaperSourceChoiceCode(
+  printer: SystemPrinter | undefined,
+  code: number | null,
+): number | null {
+  if (code === null) return null;
+  const automatic = findAutomaticPaperSource(printer);
+  return automatic && automatic.code === code ? null : code;
+}
+
+/** 纸盒名 + 用户自填标注；没填就只用驱动名。 */
+export function formatPaperSourceName(name: string, customLabel?: string): string {
+  const trimmed = customLabel?.trim();
+  return trimmed ? `${name} · ${trimmed}` : name;
+}
+
+/** 把纸盒编号翻译成界面文案；编号失效时如实提示，不假装是自动。 */
+export function describePaperSource(
+  printer: SystemPrinter | undefined,
+  code: number | null,
+  labels: PaperSourceLabelMap = {},
+): string {
+  if (code === null) {
+    // 驱动上报了自动项时直接用它自己的措辞，与下拉项文案保持一致。
+    return findAutomaticPaperSource(printer)?.name ?? FOLLOW_PRINTER_DEFAULT_LABEL;
+  }
+  const match = printer?.paperSources.find((source) => source.code === code);
+  return match
+    ? formatPaperSourceName(match.name, labels[String(code)])
+    : `纸盒已失效（${code}）`;
 }
 

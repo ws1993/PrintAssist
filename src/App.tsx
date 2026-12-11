@@ -38,10 +38,18 @@ import {
   mergePrintSettings,
   parseStoredGlobalSettings,
   resolveDuplexAvailability,
+  resolvePaperSourceAvailability,
   sanitizeSettingsForPrinter,
   type FileSettingsOverride,
   type PrintSettings,
 } from './domain/printSettings';
+import {
+  labelsForPrinter,
+  PAPER_SOURCE_LABELS_STORAGE_KEY,
+  parsePaperSourceLabelStore,
+  setPaperSourceLabel,
+  type PaperSourceLabelStore,
+} from './domain/paperSourceLabels';
 import { createEmptyQueueState, type QueueItem } from './domain/queueTypes';
 import { selectPrintableItems } from './domain/printBatch';
 import { SORT_FIELD_LABELS } from './domain/queueSort';
@@ -74,6 +82,16 @@ export function App() {
       return parseStoredGlobalSettings(localStorage.getItem(GLOBAL_SETTINGS_STORAGE_KEY), fallback);
     } catch {
       return fallback;
+    }
+  });
+  // 纸盒纸型标注：驱动不提供纸盒与纸型的对应关系，只能由用户按需标注。
+  const [paperSourceLabels, setPaperSourceLabels] = useState<PaperSourceLabelStore>(() => {
+    try {
+      return parsePaperSourceLabelStore(
+        localStorage.getItem(PAPER_SOURCE_LABELS_STORAGE_KEY),
+      );
+    } catch {
+      return {};
     }
   });
   const [settingsItemId, setSettingsItemId] = useState<string | null>(null);
@@ -109,10 +127,32 @@ export function App() {
     }
   }, [globalSettings]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        PAPER_SOURCE_LABELS_STORAGE_KEY,
+        JSON.stringify(paperSourceLabels),
+      );
+    } catch {
+      // 存储不可用时仅不持久化，不影响打印流程
+    }
+  }, [paperSourceLabels]);
+
   const selectedPrinter = useMemo(
     () => printers.find((printer) => printer.name === globalSettings.printerName),
     [printers, globalSettings.printerName],
   );
+
+  // 纸盒纸型标注按打印机隔离：用户用到哪台就标哪台，换设备不会串。
+  const currentPaperSourceLabels = labelsForPrinter(
+    paperSourceLabels,
+    globalSettings.printerName,
+  );
+  const handlePaperSourceLabelChange = (code: number, label: string) => {
+    setPaperSourceLabels((previous) =>
+      setPaperSourceLabel(previous, globalSettings.printerName, code, label),
+    );
+  };
   const availability = evaluateSettingAvailability(selectedPrinter);
   // 实际会生效的设置：按当前打印机能力裁剪，仅供显示与下发使用，不回写意图。
   const effectiveGlobalSettings = useMemo(
@@ -270,6 +310,12 @@ export function App() {
       kind: item.kind,
     });
     const effectiveSides = effectiveSidesMode(resolved.sidesMode, duplexAvailability);
+    // 文本/未知类型无法下发纸盒，按「不干预」提交，避免后端直接拒绝。
+    const paperSourceAvailability = resolvePaperSourceAvailability({
+      printer: selectedPrinter,
+      kind: item.kind,
+    });
+    const effectivePaperSource = paperSourceAvailability.enabled ? resolved.paperSource : null;
     if (resolved.pageRange.mode === 'custom') {
       const parseResult = parsePageRangeExpression(
         resolved.pageRange.expression,
@@ -293,6 +339,7 @@ export function App() {
         copies: resolved.copies,
         pageRangeMode: resolved.pageRange.mode,
         pageRangeExpression: resolved.pageRange.expression,
+        paperSource: effectivePaperSource,
       },
     };
   };
@@ -636,6 +683,8 @@ export function App() {
               effectiveSettings={effectiveGlobalSettings}
               loadingPrinters={loadingPrinters}
               onChange={setGlobalSettings}
+              paperSourceLabels={currentPaperSourceLabels}
+              onPaperSourceLabelChange={handlePaperSourceLabelChange}
             />
           </aside>
 
@@ -658,6 +707,8 @@ export function App() {
               isPrinting={queueState.isPrinting}
               colorEnabled={availability.colorEnabled}
               duplexEnabled={availability.duplexEnabled}
+              printer={selectedPrinter}
+              paperSourceLabels={currentPaperSourceLabels}
               printDisabled={!availability.printEnabled}
               onRemove={(id) => dispatch({ type: 'remove_item', id })}
               onBatchRemove={(ids) => {
@@ -695,6 +746,8 @@ export function App() {
         globalSettings={effectiveGlobalSettings}
         colorEnabled={availability.colorEnabled}
         duplexEnabled={availability.duplexEnabled}
+        printer={selectedPrinter}
+        paperSourceLabels={currentPaperSourceLabels}
         onClose={() => setSettingsItemId(null)}
         onSave={(override) => {
           if (!settingsItem) return;

@@ -8,6 +8,8 @@ export interface ResolvedPrintSettingsPayload {
   copies: number;
   pageRangeMode: 'all' | 'custom';
   pageRangeExpression: string;
+  /** 纸盒编号；null 表示不干预，沿用驱动默认 */
+  paperSource: number | null;
 }
 
 export interface PrintQueueItemPayload {

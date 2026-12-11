@@ -41,14 +41,19 @@ import { FloatingSelect } from '../../components/FloatingSelect';
 import { Tooltip, message } from 'antd';
 import {
   calculateBatchMetrics,
+  buildPaperSourceChoices,
+  describePaperSource,
   effectiveSidesMode,
   hasFileOverride,
   mergePrintSettings,
   resolveDuplexAvailability,
+  resolvePaperSourceAvailability,
   supportsDuplexForKind,
   type FileSettingsOverride,
   type PrintSettings,
 } from '../../domain/printSettings';
+import type { SystemPrinter } from '../../shared/contracts/printer';
+import type { PaperSourceLabelMap } from '../../domain/paperSourceLabels';
 
 interface PrintQueueProps {
   items: QueueItem[];
@@ -56,6 +61,9 @@ interface PrintQueueProps {
   isPrinting: boolean;
   colorEnabled?: boolean;
   duplexEnabled?: boolean;
+  printer?: SystemPrinter;
+  /** 用户自填的纸盒纸型标注，按打印机隔离。 */
+  paperSourceLabels?: PaperSourceLabelMap;
   onRemove: (id: string) => void;
   onBatchRemove: (ids: string[]) => void;
   onOpenSettings: (id: string) => void;
@@ -138,6 +146,8 @@ export function PrintQueue({
   isPrinting,
   colorEnabled = true,
   duplexEnabled = true,
+  printer,
+  paperSourceLabels = {},
   onRemove,
   onBatchRemove,
   onOpenSettings,
@@ -153,6 +163,8 @@ export function PrintQueue({
   printDisabled = false,
   onPickFiles,
 }: PrintQueueProps) {
+
+  const paperSourceChoices = buildPaperSourceChoices(printer, paperSourceLabels);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [batchMenuOpen, setBatchMenuOpen] = useState(false);
@@ -477,6 +489,47 @@ export function PrintQueue({
                   </div>
                 </div>
 
+                {/* 纸张来源 */}
+                {paperSourceChoices.length > 0 && (
+                  <div className="batch-pop-section">
+                    <div className="batch-pop-label">纸张来源</div>
+                    <div className="batch-pop-btns">
+                      {paperSourceChoices.map((choice) => (
+                        <button
+                          key={choice.code ?? 'auto'}
+                          type="button"
+                          className="btn-batch-pop"
+                          onClick={() => {
+                            const applicableIds = targetIds.filter((id) => {
+                              const target = items.find((entry) => entry.id === id);
+                              return target
+                                ? resolvePaperSourceAvailability({
+                                    printer,
+                                    kind: target.kind,
+                                  }).enabled
+                                : false;
+                            });
+                            if (applicableIds.length === 0) {
+                              message.warning('所选文件均无法指定纸张来源');
+                              return;
+                            }
+                            if (applicableIds.length < targetIds.length) {
+                              message.warning(
+                                `${targetIds.length - applicableIds.length} 个文件不支持纸张来源，已跳过`,
+                              );
+                            }
+                            onBatchUpdateOverride(applicableIds, {
+                              paperSource: choice.code,
+                            });
+                          }}
+                        >
+                          {choice.code === null ? '🔄' : '📥'} {choice.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {/* 批量份数设置 */}
                 <div className="batch-pop-section">
                   <div className="batch-pop-label">打印份数</div>
@@ -702,6 +755,14 @@ export function PrintQueue({
                 const isSidesOverridden = item.override.sidesMode !== undefined;
                 const isRangeOverridden = item.override.pageRange !== undefined;
                 const isCopiesOverridden = item.override.copies !== undefined;
+                const isPaperSourceOverridden = item.override.paperSource !== undefined;
+                const itemPaperSourceAvailability = resolvePaperSourceAvailability({
+                  printer,
+                  kind: item.kind,
+                });
+                const effectivePaperSource = itemPaperSourceAvailability.enabled
+                  ? resolved.paperSource
+                  : null;
                 const kindInfo = getKindInfo(item.kind);
                 const previewBlockedReason = previewUnsupportedReason(item.kind);
                 const itemDuplex = resolveDuplexAvailability({
@@ -842,6 +903,15 @@ export function PrintQueue({
                             {resolved.copies} 份
                           </span>
                         )}
+                        {isPaperSourceOverridden && itemPaperSourceAvailability.enabled && (
+                          <span
+                            className="quick-chip active-override"
+                            onClick={() => onOpenSettings(item.id)}
+                            title="纸张来源覆盖"
+                          >
+                            📥 {describePaperSource(printer, effectivePaperSource, paperSourceLabels)}
+                          </span>
+                        )}
                         <span
                           className={`quick-chip ${isRangeOverridden ? 'active-override' : ''}`}
                           onClick={() => onOpenSettings(item.id)}
@@ -851,7 +921,11 @@ export function PrintQueue({
                         </span>
                       </div>
                       <span className="scope-note">
-                        {isColorOverridden || isSidesOverridden || isRangeOverridden || isCopiesOverridden
+                        {isColorOverridden ||
+                        isSidesOverridden ||
+                        isRangeOverridden ||
+                        isCopiesOverridden ||
+                        (isPaperSourceOverridden && itemPaperSourceAvailability.enabled)
                           ? '⚡ 含有独立覆盖'
                           : '· 继承公共设置'}
                       </span>

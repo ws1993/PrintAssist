@@ -1,16 +1,47 @@
 import { describe, expect, it } from 'vitest';
 import {
   createDefaultGlobalSettings,
+  buildPaperSourceChoices,
+  describePaperSource,
+  isAutomaticPaperSource,
   GLOBAL_SETTINGS_STORAGE_KEY,
+  mergePrintSettings,
   parseStoredGlobalSettings,
+  resolvePaperSourceAvailability,
+  resolvePaperSourceChoiceCode,
+  sanitizeSettingsForPrinter,
   type PrintSettings,
 } from './printSettings';
+import type { SystemPrinter } from '../shared/contracts/printer';
 
 const fallback = createDefaultGlobalSettings('系统默认打印机');
 
 function stored(overrides: Partial<PrintSettings>): string {
   return JSON.stringify({ ...fallback, ...overrides });
 }
+
+const printerFixture: SystemPrinter = {
+  name: '测试打印机',
+  portName: 'USB001',
+  isDefault: true,
+  state: 'ready',
+  statusCode: 0,
+  color: { support: 'supported', source: 'driver' },
+  duplex: { support: 'supported', source: 'driver' },
+  paperSources: [
+    { code: 258, name: '纸盘1' },
+    { code: 257, name: '手送纸盘' },
+  ],
+};
+
+/** 驱动上报了「自动选择」的打印机。 */
+const withAutoPrinter: SystemPrinter = {
+  ...printerFixture,
+  paperSources: [
+    { code: 15, name: '自动选择' },
+    { code: 258, name: '纸盘1' },
+  ],
+};
 
 describe('GLOBAL_SETTINGS_STORAGE_KEY', () => {
   it('使用 printSettings 作为持久化键', () => {
@@ -42,6 +73,7 @@ describe('parseStoredGlobalSettings', () => {
       flipMode: 'shortEdge',
       copies: 3,
       pageRange: { mode: 'custom', expression: '1,3,5-8' },
+      paperSource: 258,
     };
 
     expect(parseStoredGlobalSettings(JSON.stringify(saved), fallback)).toEqual(saved);
@@ -111,5 +143,111 @@ describe('parseStoredGlobalSettings', () => {
     expect(parseStoredGlobalSettings(JSON.stringify({ printerName: 42 }), fallback).printerName).toBe(
       fallback.printerName,
     );
+  });
+});
+
+describe('纸盒', () => {
+  it('默认跟随打印机', () => {
+    expect(createDefaultGlobalSettings().paperSource).toBeNull();
+  });
+
+  it('存储的编号能读回，null 保持 null', () => {
+    expect(
+      parseStoredGlobalSettings(JSON.stringify({ paperSource: 258 }), fallback).paperSource,
+    ).toBe(258);
+    expect(
+      parseStoredGlobalSettings(JSON.stringify({ paperSource: null }), fallback).paperSource,
+    ).toBeNull();
+  });
+
+  it('非法编号回退到回退值', () => {
+    for (const paperSource of [0, -1, 1.5, '258', true]) {
+      expect(parseStoredGlobalSettings(JSON.stringify({ paperSource }), fallback).paperSource).toBe(
+        fallback.paperSource,
+      );
+    }
+  });
+
+  it('文件覆盖里的 null 会压过公共设置', () => {
+    const globalSettings = { ...fallback, paperSource: 258 };
+    expect(mergePrintSettings(globalSettings, { paperSource: null }).paperSource).toBeNull();
+    expect(mergePrintSettings(globalSettings, {}).paperSource).toBe(258);
+  });
+
+  it('换打印机后不在新列表里的编号被清空', () => {
+    const onlyFirstBin: SystemPrinter = {
+      ...printerFixture,
+      paperSources: [{ code: 258, name: '纸盘1' }],
+    };
+
+    expect(
+      sanitizeSettingsForPrinter({ ...fallback, paperSource: 257 }, onlyFirstBin).paperSource,
+    ).toBeNull();
+    expect(
+      sanitizeSettingsForPrinter({ ...fallback, paperSource: 258 }, onlyFirstBin).paperSource,
+    ).toBe(258);
+  });
+
+  it('文本文件不能指定纸盒', () => {
+    expect(
+      resolvePaperSourceAvailability({ printer: printerFixture, kind: 'text' }).enabled,
+    ).toBe(false);
+    expect(
+      resolvePaperSourceAvailability({ printer: printerFixture, kind: 'pdf' }).enabled,
+    ).toBe(true);
+  });
+
+  it('驱动未上报时不可用', () => {
+    const noBins: SystemPrinter = { ...printerFixture, paperSources: [] };
+    expect(resolvePaperSourceAvailability({ printer: noBins, kind: 'pdf' }).enabled).toBe(false);
+  });
+
+  it('编号失效时如实提示', () => {
+    expect(describePaperSource(printerFixture, 258)).toBe('纸盘1');
+    expect(describePaperSource(printerFixture, 999)).toContain('已失效');
+    expect(describePaperSource(printerFixture, null)).toBe('跟随打印机默认');
+  });
+
+  it('驱动有自动项时，自动项与「跟随打印机默认」合并成唯一一项', () => {
+    expect(isAutomaticPaperSource('自动选择')).toBe(true);
+    expect(isAutomaticPaperSource('Auto Select')).toBe(true);
+    expect(isAutomaticPaperSource('纸盘1')).toBe(false);
+
+    const choices = buildPaperSourceChoices(withAutoPrinter);
+    expect(choices).toEqual([
+      { code: null, label: '自动选择' },
+      { code: 258, label: '纸盘1' },
+    ]);
+    // 缺省值 null 必须落在菜单项上，否则下拉会显示菜单里不存在的值。
+    expect(choices.some((choice) => choice.code === null)).toBe(true);
+    expect(choices.some((choice) => choice.code === 15)).toBe(false);
+  });
+
+  it('有自动项时 null 文案改用驱动自己的措辞', () => {
+    expect(describePaperSource(withAutoPrinter, null)).toBe('自动选择');
+    expect(describePaperSource(withAutoPrinter, 15)).toBe('自动选择');
+    expect(describePaperSource(withAutoPrinter, 258)).toBe('纸盘1');
+  });
+
+  it('旧数据里的自动编号回落到 null 选项', () => {
+    expect(resolvePaperSourceChoiceCode(withAutoPrinter, 15)).toBeNull();
+    expect(resolvePaperSourceChoiceCode(withAutoPrinter, 258)).toBe(258);
+    expect(
+      sanitizeSettingsForPrinter({ ...fallback, paperSource: 15 }, withAutoPrinter).paperSource,
+    ).toBeNull();
+    expect(
+      sanitizeSettingsForPrinter({ ...fallback, paperSource: 258 }, withAutoPrinter).paperSource,
+    ).toBe(258);
+  });
+
+  it('驱动没有自动项时补一项「跟随打印机默认」', () => {
+    const choices = buildPaperSourceChoices(printerFixture);
+    expect(choices[0]).toEqual({ code: null, label: '跟随打印机默认' });
+    expect(choices).toHaveLength(3);
+  });
+
+  it('驱动未上报纸盒时没有可选项', () => {
+    expect(buildPaperSourceChoices({ ...printerFixture, paperSources: [] })).toEqual([]);
+    expect(buildPaperSourceChoices(undefined)).toEqual([]);
   });
 });

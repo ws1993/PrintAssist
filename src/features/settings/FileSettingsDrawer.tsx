@@ -35,7 +35,15 @@ import type {
   PrintSettings,
   SidesMode,
 } from '../../domain/printSettings';
-import { mergePrintSettings, resolveDuplexAvailability } from '../../domain/printSettings';
+import {
+  buildPaperSourceChoices,
+  mergePrintSettings,
+  resolveDuplexAvailability,
+  resolvePaperSourceAvailability,
+  resolvePaperSourceChoiceCode,
+} from '../../domain/printSettings';
+import type { SystemPrinter } from '../../shared/contracts/printer';
+import type { PaperSourceLabelMap } from '../../domain/paperSourceLabels';
 import { PagePreviewModal } from './PagePreviewModal';
 import { PageThumbnailGrid } from './PageThumbnailGrid';
 import { usePreparedPreview } from './usePreparedPreview';
@@ -48,6 +56,9 @@ export interface FileSettingsDrawerProps {
   globalSettings: PrintSettings;
   colorEnabled: boolean;
   duplexEnabled: boolean;
+  printer?: SystemPrinter;
+  /** 用户自填的纸盒纸型标注，按打印机隔离。 */
+  paperSourceLabels?: PaperSourceLabelMap;
   onClose: () => void;
   onSave: (override: FileSettingsOverride) => void;
   onPrint?: (override: FileSettingsOverride) => void;
@@ -59,6 +70,8 @@ export function FileSettingsDrawer({
   globalSettings,
   colorEnabled,
   duplexEnabled,
+  printer,
+  paperSourceLabels = {},
   onClose,
   onSave,
   onPrint,
@@ -70,6 +83,8 @@ export function FileSettingsDrawer({
   const [colorMode, setColorMode] = useState<ColorMode>('monochrome');
   const [sidesMode, setSidesMode] = useState<SidesMode>('simplex');
   const [flipMode, setFlipMode] = useState<FlipMode>('longEdge');
+  const [useCustomPaperSource, setUseCustomPaperSource] = useState(false);
+  const [paperSource, setPaperSource] = useState<number | null>(null);
   const [copies, setCopies] = useState(1);
   const [pageExpression, setPageExpression] = useState('');
   const [rangeQuickMode, setRangeQuickMode] = useState<'all' | 'odd' | 'even' | 'custom'>('all');
@@ -89,6 +104,13 @@ export function FileSettingsDrawer({
     kind: item?.kind,
   });
 
+  // 纸盒可用性 = 驱动上报了纸盒 且 文件类型能真正下发（文本走关联程序，不能）
+  const paperSourceAvailability = resolvePaperSourceAvailability({
+    printer,
+    kind: item?.kind,
+  });
+  const paperSourceChoices = buildPaperSourceChoices(printer, paperSourceLabels);
+
   // 只以 open + 文件 id 初始化，避免队列更新造成 item 引用变化时覆盖用户选择。
   useEffect(() => {
     if (!open || !item) return;
@@ -103,6 +125,15 @@ export function FileSettingsDrawer({
     setColorMode(merged.colorMode);
     setSidesMode(duplexAvailability.enabled ? merged.sidesMode : 'simplex');
     setFlipMode(merged.flipMode);
+    setUseCustomPaperSource(
+      item.override.paperSource !== undefined && paperSourceAvailability.enabled,
+    );
+    // 不可用时归一到「自动」，与队列行展示保持一致，避免出现「设了却不生效」的假象。
+    setPaperSource(
+      paperSourceAvailability.enabled
+        ? resolvePaperSourceChoiceCode(printer, merged.paperSource)
+        : null,
+    );
     setCopies(merged.copies);
 
     const hasCustomRange = item.override.pageRange?.mode === 'custom';
@@ -228,6 +259,9 @@ export function FileSettingsDrawer({
       nextOverride.flipMode = flipMode;
     }
     if (useCustomCopies) nextOverride.copies = copies;
+    if (useCustomPaperSource && paperSourceAvailability.enabled) {
+      nextOverride.paperSource = paperSource;
+    }
     if (useCustomPages) {
       const parseResult = parsePageRangeExpression(
         pageExpression,
@@ -248,6 +282,12 @@ export function FileSettingsDrawer({
   const handleSave = () => {
     const nextOverride = buildOverride();
     if (!nextOverride) return;
+    // 该文件类型无法下发纸盒时说清楚，避免「提示保存成功却没有变化」。
+    if (!paperSourceAvailability.enabled && item?.override.paperSource !== undefined) {
+      message.warning(
+        `${paperSourceAvailability.reason ?? '该文件类型不支持纸张来源'}；原有纸张来源设置已清除`,
+      );
+    }
     onSave(nextOverride);
     onClose();
   };
@@ -540,6 +580,39 @@ export function FileSettingsDrawer({
           )}
         </div>
 
+        <div className="drawer-section-box">
+          <div className="drawer-field-head">
+            <div className="field-title-group">
+              <Typography.Text strong>纸张来源</Typography.Text>
+            </div>
+            <Switch
+              checked={useCustomPaperSource}
+              onChange={setUseCustomPaperSource}
+              disabled={!paperSourceAvailability.enabled}
+            />
+          </div>
+          <Radio.Group
+            disabled={!useCustomPaperSource || !paperSourceAvailability.enabled}
+            value={paperSource}
+            onChange={(event) => setPaperSource(event.target.value)}
+          >
+            {paperSourceChoices.map((choice) => (
+              <Radio key={choice.code ?? 'auto'} value={choice.code}>
+                {choice.label}
+              </Radio>
+            ))}
+          </Radio.Group>
+          {!paperSourceAvailability.enabled && (
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginTop: 8 }}
+              message={
+                paperSourceAvailability.reason ?? '当前文件无法指定纸张来源，将按打印机默认进纸'
+              }
+            />
+          )}
+        </div>
         <div className="drawer-section-box">
           <div className="drawer-field-head">
             <div className="field-title-group">

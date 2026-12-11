@@ -515,6 +515,19 @@ body {
   font-weight: 400;
 }
 
+/* 纸盒纸型标注：紧贴纸张来源下拉的一行选填输入 */
+.paper-source-label-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.paper-source-label-row .setting-sub-hint {
+  flex: none;
+  white-space: nowrap;
+}
+
 .setting-segmented {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -628,6 +641,7 @@ body {
   padding: 8px 10px;
   border-radius: var(--radius-sm);
   font-family: inherit;
+  font-size: 12px;
   display: flex;
   flex-direction: column;
   gap: 2px;
