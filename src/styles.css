@@ -1132,16 +1132,12 @@ body {
   overflow: hidden;
   padding: 16px 20px 24px;
   display: flex;
-  /* 横向排列：左侧预览栏 + 右侧队列表格，预览栏收起时只剩一条窄轨 */
-  flex-direction: row;
-  align-items: stretch;
+  flex-direction: column;
   gap: 12px;
 }
 
 /* Queue Empty Card */
 .queue-empty-card {
-  /* 横向容器里的唯一子元素：撑满宽度，空态仍占满整个内容区 */
-  flex: 1;
   padding: 60px 20px;
   text-align: center;
   background: #fff;
@@ -1177,13 +1173,7 @@ body {
   --queue-scroll-gutter: 10px;
   /* 时间列轨道宽度：默认折起为 0，点击按时间排序后展开 */
   --queue-time-col-width: 0px;
-  /* 打印参数 / 状态 / 操作三列宽度：预览栏展开时由兄弟选择器统一收窄 */
-  --queue-settings-col-width: 240px;
-  --queue-status-col-width: 120px;
-  --queue-actions-col-width: 160px;
   flex: 1;
-  /* 预览栏占据宽度时本卡片先收缩，而不是把预览栏挤出可视区 */
-  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -1201,7 +1191,7 @@ body {
 
 .table-header-row {
   display: grid;
-  grid-template-columns: 46px 44px 1fr 90px var(--queue-time-col-width) var(--queue-settings-col-width) var(--queue-status-col-width) var(--queue-actions-col-width);
+  grid-template-columns: 46px 44px 1fr 90px var(--queue-time-col-width) 240px 120px 160px;
   /* 列轨道用更均匀的缓动：宽度的变化直接推动旁边列移动，陡峭曲线会看起来像瞬切 */
   transition: grid-template-columns 200ms cubic-bezier(0.4, 0, 0.2, 1);
   /* 右侧预留滚动条槽宽度，与 .queue-list 的 gutter 对齐 */
@@ -1246,7 +1236,7 @@ body {
 
 .queue-row {
   display: grid;
-  grid-template-columns: 46px 44px 1fr 90px var(--queue-time-col-width) var(--queue-settings-col-width) var(--queue-status-col-width) var(--queue-actions-col-width);
+  grid-template-columns: 46px 44px 1fr 90px var(--queue-time-col-width) 240px 120px 160px;
   padding: 12px 16px;
   border-bottom: 1px solid var(--border-subtle);
   align-items: center;
@@ -2278,20 +2268,129 @@ body {
   background: var(--primary-light);
 }
 
+/* 弹窗主体：一整块扁平舞台，不再套一层带边框的「内层弹窗」 */
 .page-preview-modal .ant-modal-body {
-  padding-top: 12px;
+  padding-top: 4px;
 }
 
-.page-preview-modal-scroll {
+.page-preview-modal-body {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  /* 高度只在这里定义一次：舞台、缩略图栏都跟着它撑满，不再各自写死高度 */
+  height: min(72vh, 660px);
+  min-height: 320px;
+}
+
+/* 右侧页面舞台：工具条 + 画布，纵向撑满 */
+.page-preview-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 页码与翻页行：跟着页面走，不占弹窗 footer */
+.page-preview-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.page-preview-page-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.page-preview-page-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  background: #fff;
+}
+
+.page-preview-page-input {
+  width: 44px;
+  /* 三位数页码（100+）也要放得下 */
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-main);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.page-preview-page-input:focus-visible {
+  outline: 2px solid var(--primary-border);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.page-preview-page-total {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.page-preview-nav {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.page-preview-nav:hover:not(:disabled) {
+  background: var(--primary-light);
+  border-color: var(--primary-border);
+  color: var(--primary);
+}
+
+.page-preview-nav:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.page-preview-toolbar-spacer {
+  flex: 1;
+}
+
+/* 外层：不滚动，只做缩放条的定位参照，让缩放条钉在可视区右下角 */
+.page-preview-canvas-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* 内层画布：唯一滚动容器，背景是页面底色而非另一个卡片 */
+.page-preview-canvas {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  height: min(68vh, 720px);
-  min-height: 280px;
   overflow: auto;
-  padding: 12px;
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-md);
+  padding: 16px;
   background: var(--bg-card-subtle);
 }
 
@@ -2313,7 +2412,6 @@ body {
   justify-content: center;
   align-self: stretch;
   gap: 12px;
-  min-height: 260px;
   color: var(--text-muted);
 }
 
@@ -2328,23 +2426,48 @@ body {
   font-size: 11px;
 }
 
-.page-preview-modal-footer {
-  display: flex;
+/* 缩放：浮在页面右下角，不占页面高度 */
+.page-preview-zoom-dock {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border-light);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: var(--shadow-sm);
+  backdrop-filter: blur(4px);
 }
 
-.page-preview-modal-footer-group {
-  display: flex;
+.page-preview-zoom-btn {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.page-preview-zoom-btn:hover:not(:disabled) {
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
+.page-preview-zoom-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 .page-preview-zoom-label {
-  min-width: 42px;
+  min-width: 38px;
   color: var(--text-secondary);
   font-family: var(--font-mono);
   font-size: 11px;
@@ -2366,7 +2489,7 @@ body {
   line-height: 1.5;
 }
 
-/* ========== 左侧页面预览栏（主列表内的 PDF 阅读器式侧栏） ========== */
+/* ========== Quick preview（列表页 / 工具栏快捷预览） ========== */
 
 .btn-row-action.preview:hover:not(:disabled) {
   background: var(--primary-light);
@@ -2387,3 +2510,240 @@ body {
   cursor: help;
   user-select: none;
 }
+
+.quick-preview-modal .ant-modal-body {
+  padding-top: 8px;
+}
+
+.quick-preview-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 220px;
+  padding: 20px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  background: var(--bg-card-subtle);
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.quick-preview-error {
+  color: var(--danger);
+}
+
+.quick-preview-unsupported {
+  color: var(--text-muted);
+}
+
+.quick-preview-detail {
+  max-width: 84%;
+  font-size: 11.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.quick-preview-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.quick-preview-footer-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-family: var(--font-mono);
+}
+
+/* ========== 预览弹窗内的左侧缩略图栏（PDF 阅读器式） ========== */
+
+
+.page-rail {
+  --rail-expanded-width: 132px;
+  --rail-collapsed-width: 34px;
+  flex: 0 0 auto;
+  width: var(--rail-collapsed-width);
+  min-height: 0;
+  display: flex;
+  /* 贴边分隔而不是一张卡片：避免「弹窗里再套一个弹窗」的观感 */
+  border: none;
+  border-right: 1px solid var(--border-light);
+  background: transparent;
+  overflow: hidden;
+  /* 展开/收起只动宽度，宽度过渡期间缩略图不重排 */
+  transition: width 180ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.page-rail.is-open {
+  width: var(--rail-expanded-width);
+}
+
+.page-rail-panel {
+  width: var(--rail-expanded-width);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.page-rail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 6px 6px 8px;
+  border-bottom: 1px solid var(--border-light);
+  background: #fff;
+  flex-shrink: 0;
+}
+
+.page-rail-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 两个按钮共用同一套视觉基线，各自只声明自己的尺寸/排布 */
+.page-rail-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  transition: var(--transition);
+}
+
+.page-rail-btn:hover {
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
+.page-rail-toggle {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+}
+
+/* 收起态：一条窄轨，竖排文字提示这是缩略图栏 */
+.page-rail-collapsed {
+  width: 100%;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0;
+}
+
+.page-rail-collapsed-label {
+  writing-mode: vertical-rl;
+  letter-spacing: 0.16em;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+/* 缩略图列表是弹窗内的独立滚动容器，不影响右侧大图 */
+.page-rail-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.page-rail-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.page-rail-list::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 999px;
+}
+
+/* 固定高度的槽位：未进可视区时只占位，不挂载图片与渲染请求 */
+.page-rail-slot {
+  flex: 0 0 auto;
+  min-height: 96px;
+}
+
+.page-rail-item {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.page-rail-item:hover {
+  background: #fff;
+  border-color: var(--border-light);
+}
+
+.page-rail-item.is-active {
+  background: #fff;
+  border-color: var(--primary-border);
+  box-shadow: 0 0 0 2px var(--primary-light);
+}
+
+.page-rail-thumb {
+  width: 100%;
+  height: 76px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #fff;
+  box-shadow: var(--shadow-sm);
+}
+
+.page-rail-thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  display: block;
+}
+
+.page-rail-thumb-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: var(--text-muted);
+}
+
+.page-rail-thumb-error {
+  color: var(--danger);
+  cursor: pointer;
+}
+
+.page-rail-item-label {
+  font-size: 10px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.page-rail-item.is-active .page-rail-item-label {
+  color: var(--primary);
+  font-weight: 700;
+}
+
