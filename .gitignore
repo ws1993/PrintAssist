@@ -19,5 +19,8 @@ proc-check.txt
 rustfmt-install.log
 .cursor/
 
+# 图片压缩工具的本地备份（备份故意保留，不提交）
+.image-compress/
+
 # Local Windows release artifacts; upload these via GitHub Releases.
 release/
