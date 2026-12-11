@@ -127,15 +127,13 @@ fn print_item_windows(
     let paper_source = item.settings.paper_source;
 
     match kind {
-        DocumentKind::Image => {
-            crate::documents::image_print::print_image_to_printer(
-                path,
-                printer,
-                copies,
-                sides,
-                paper_source,
-            )
-        }
+        DocumentKind::Image => crate::documents::image_print::print_image_to_printer(
+            path,
+            printer,
+            copies,
+            sides,
+            paper_source,
+        ),
 
         DocumentKind::Pdf => {
             let pdf_path = if custom_range {
@@ -228,7 +226,8 @@ fn print_item_windows(
             match item.settings.paper_source {
                 // printto 的 DEVMODE 归关联程序，无法保证纸盒生效。
                 Some(_) => Err(
-                    "文本文件由系统关联程序打印，无法指定纸盒；请选择 PDF 路径或改回自动".to_string(),
+                    "文本文件由系统关联程序打印，无法指定纸盒；请选择 PDF 路径或改回自动"
+                        .to_string(),
                 ),
                 None => print_file_to_printer(path, printer, copies),
             }
@@ -249,7 +248,13 @@ fn print_pdf_preserving_orientation(
     sides: PrintSides,
     paper_source: Option<u16>,
 ) -> Result<(), String> {
-    crate::documents::pdf_print::print_pdf_to_printer(pdf_path, printer, copies, sides, paper_source)
+    crate::documents::pdf_print::print_pdf_to_printer(
+        pdf_path,
+        printer,
+        copies,
+        sides,
+        paper_source,
+    )
 }
 
 #[cfg(windows)]

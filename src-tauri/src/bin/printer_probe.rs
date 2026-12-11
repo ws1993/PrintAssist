@@ -210,7 +210,11 @@ fn run_source_probe(args: &[String]) -> ExitCode {
     for source in &printer.paper_sources {
         match probe_paper_source_devmode(&printer.name, source.code) {
             Ok(report) => {
-                let mark = if report.driver_honored_request { "✅" } else { "❌" };
+                let mark = if report.driver_honored_request {
+                    "✅"
+                } else {
+                    "❌"
+                };
                 println!(
                     "{mark} code={:<4}「{}」 默认={} 请求={} 校验后={}",
                     source.code,
@@ -224,7 +228,10 @@ fn run_source_probe(args: &[String]) -> ExitCode {
                 }
             }
             Err(error) => {
-                println!("⚠️ code={:<4}「{}」 校验失败：{error}", source.code, source.name);
+                println!(
+                    "⚠️ code={:<4}「{}」 校验失败：{error}",
+                    source.code, source.name
+                );
                 all_honored = false;
             }
         }

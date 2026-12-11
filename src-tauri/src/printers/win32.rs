@@ -15,8 +15,8 @@ use windows::Win32::Storage::Xps::{
 };
 
 use crate::contracts::{
-    CapabilitySource, CapabilitySupport, PaperSource, PrinterCapability,
-    PrinterOperationalState, SystemPrinter,
+    CapabilitySource, CapabilitySupport, PaperSource, PrinterCapability, PrinterOperationalState,
+    SystemPrinter,
 };
 
 const ENUMERATION_FLAGS: u32 = PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS;
@@ -153,10 +153,8 @@ fn build_system_printer(
         DC_DUPLEX,
         "duplex",
     );
-    let paper_source_result = query_paper_sources(
-        &printer_record.name,
-        printer_record.port_name.as_deref(),
-    );
+    let paper_source_result =
+        query_paper_sources(&printer_record.name, printer_record.port_name.as_deref());
 
     let mut capability_errors = Vec::new();
     if let Some(detail) = color.detail.clone() {

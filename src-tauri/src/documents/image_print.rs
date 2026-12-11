@@ -20,8 +20,7 @@ use windows::Win32::Graphics::Gdi::{
     BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DEVMODEW, DEVMODE_DUPLEX, DIB_RGB_COLORS,
     DMDUP_HORIZONTAL, DMDUP_SIMPLEX, DMDUP_VERTICAL, DMORIENT_LANDSCAPE, DMORIENT_PORTRAIT,
     DM_DEFAULTSOURCE, DM_DUPLEX, DM_IN_BUFFER, DM_ORIENTATION, DM_OUT_BUFFER, HALFTONE, HBITMAP,
-    HDC, HORZRES,
-    LOGPIXELSX, SRCCOPY, VERTRES,
+    HDC, HORZRES, LOGPIXELSX, SRCCOPY, VERTRES,
 };
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppBGRA, IWICBitmapFrameDecode, IWICBitmapSource,
@@ -33,12 +32,12 @@ use windows::Win32::Graphics::Printing::PrintTicket::{
     PTCloseProvider, PTGetPrintCapabilities, PTOpenProvider,
 };
 use windows::Win32::Graphics::Printing::{ClosePrinter, DocumentPropertiesW, OpenPrinterW};
+use windows::Win32::Storage::Xps::{AbortDoc, EndDoc, EndPage, StartDocW, StartPage, DOCINFOW};
 use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
     COINIT_APARTMENTTHREADED, STREAM_SEEK_END, STREAM_SEEK_SET,
 };
-use windows::Win32::Storage::Xps::{AbortDoc, EndDoc, EndPage, StartDocW, StartPage, DOCINFOW};
 
 use super::PrintSides;
 
@@ -58,7 +57,13 @@ pub fn print_image_to_printer(
     }
 
     let decoded = decode_image_bgra(file_path)?;
-    print_decoded_pages(std::slice::from_ref(&decoded), printer_name, copies, sides, paper_source)
+    print_decoded_pages(
+        std::slice::from_ref(&decoded),
+        printer_name,
+        copies,
+        sides,
+        paper_source,
+    )
 }
 
 /// Query the printer's logical DPI used for device coordinates.
