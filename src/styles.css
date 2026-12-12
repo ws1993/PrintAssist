@@ -948,6 +948,10 @@ body {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  max-height: min(80vh, 620px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
 .batch-pop-header {
@@ -975,6 +979,47 @@ body {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.batch-page-range-select,
+.batch-page-range-input-row input,
+.batch-page-range-expression {
+  min-height: 30px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  color: var(--text-main);
+  font-size: 12px;
+  padding: 4px 8px;
+}
+
+.batch-page-range-select:focus,
+.batch-page-range-input-row input:focus,
+.batch-page-range-expression:focus {
+  outline: 2px solid var(--primary-border);
+  outline-offset: 1px;
+}
+
+.batch-page-range-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.batch-page-range-input-row input {
+  width: 90px;
+}
+
+.batch-page-range-expression {
+  width: 100%;
+}
+
+.batch-page-range-hint {
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.5;
 }
 
 .btn-batch-pop {

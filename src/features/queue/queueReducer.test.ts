@@ -135,6 +135,26 @@ describe('queueReducer', () => {
     expect(state.items[0].id).toBe(idB);
   });
 
+  it('atomically applies distinct page ranges only to the listed files', () => {
+    let state = queueReducer(createEmptyQueueState(), {
+      type: 'append_files',
+      paths: ['C:\\\\docs\\\\a.pdf', 'C:\\\\docs\\\\b.pdf', 'C:\\\\docs\\\\c.pdf'],
+    });
+    const [idA, idB] = state.items.map((item) => item.id);
+
+    state = queueReducer(state, {
+      type: 'batch_update_page_ranges',
+      updates: [
+        { id: idA, pageRange: { mode: 'custom', expression: '1, 3, 5' } },
+        { id: idB, pageRange: { mode: 'all', expression: '' } },
+      ],
+    });
+
+    expect(state.items[0].override.pageRange).toEqual({ mode: 'custom', expression: '1, 3, 5' });
+    expect(state.items[1].override.pageRange).toEqual({ mode: 'all', expression: '' });
+    expect(state.items[2].override.pageRange).toBeUndefined();
+  });
+
   it('supports reordering items with move_item', () => {
     let state = queueReducer(createEmptyQueueState(), {
       type: 'append_files',
@@ -171,6 +191,64 @@ describe('queueReducer', () => {
     });
     expect(state.items[0].pageCount).toBe(18);
   });
+
+  it('records pageRangeSupported from the probe result', () => {
+    let state = queueReducer(createEmptyQueueState(), {
+      type: 'append_files',
+      paths: ['C:\\\\docs\\\\broken-tail.pdf'],
+    });
+    expect(state.items[0].pageRangeSupported).toBeUndefined();
+
+    state = queueReducer(state, {
+      type: 'set_item_page_count',
+      id: state.items[0].id,
+      pageCount: 5,
+      pageRangeSupported: false,
+    });
+    expect(state.items[0].pageCount).toBe(5);
+    expect(state.items[0].pageRangeSupported).toBe(false);
+  });
+
+  it('keeps the previous pageRangeSupported when the probe omits it', () => {
+    let state = queueReducer(createEmptyQueueState(), {
+      type: 'append_files',
+      paths: ['C:\\\\docs\\\\normal.pdf'],
+    });
+    state = queueReducer(state, {
+      type: 'set_item_page_count',
+      id: state.items[0].id,
+      pageCount: 3,
+      pageRangeSupported: true,
+    });
+    state = queueReducer(state, {
+      type: 'set_item_page_count',
+      id: state.items[0].id,
+      pageCount: 4,
+    });
+    expect(state.items[0].pageCount).toBe(4);
+    expect(state.items[0].pageRangeSupported).toBe(true);
+  });
+
+  it('tracks paused state across begin, pause and resume', () => {
+    let state = queueReducer(createEmptyQueueState(), {
+      type: 'append_files',
+      paths: ['C:\\\\docs\\\\a.pdf', 'C:\\\\docs\\\\b.pdf'],
+    });
+
+    state = queueReducer(state, {
+      type: 'begin_print',
+      ids: state.items.map((item) => item.id),
+    });
+    expect(state.isPrinting).toBe(true);
+    expect(state.isPaused).toBe(false);
+
+    state = queueReducer(state, { type: 'pause_print' });
+    expect(state.isPaused).toBe(true);
+
+    state = queueReducer(state, { type: 'resume_print' });
+    expect(state.isPaused).toBe(false);
+  });
+
 });
 
 

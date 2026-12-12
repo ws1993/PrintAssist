@@ -13,10 +13,12 @@ import {
   Leaf,
   Loader2,
   Palette,
+  Pause,
   Play,
   SlidersHorizontal,
   Trash,
   Trash2,
+  Square,
   Eye,
   EyeOff,
 } from 'lucide-react';
@@ -30,7 +32,7 @@ import {
   resolveQueueTimeField,
   shouldShowQueueTimeColumn,
 } from '../../domain/queueTimeColumn';
-import { describePageRange } from '../../domain/pageRange';
+import { describePageRange, type BatchPageRangeRequest } from '../../domain/pageRange';
 import { previewUnsupportedReason } from '../../domain/previewSupport';
 import {
   buildDragPreview,
@@ -38,7 +40,7 @@ import {
   type DragRowMetrics,
 } from '../../domain/queueDragPreview';
 import { FloatingSelect } from '../../components/FloatingSelect';
-import { Tooltip, message } from 'antd';
+import { Button, Tooltip, message } from 'antd';
 import {
   calculateBatchMetrics,
   buildPaperSourceChoices,
@@ -59,6 +61,8 @@ interface PrintQueueProps {
   items: QueueItem[];
   globalSettings: PrintSettings;
   isPrinting: boolean;
+  /** 批次暂停中：按钮切换为「继续」，仍可停止。 */
+  isPaused: boolean;
   colorEnabled?: boolean;
   duplexEnabled?: boolean;
   printer?: SystemPrinter;
@@ -71,8 +75,12 @@ interface PrintQueueProps {
   onPreview: (id: string) => void;
   onUpdateOverride: (id: string, override: FileSettingsOverride) => void;
   onBatchUpdateOverride: (ids: string[], patch: Partial<FileSettingsOverride>) => void;
+  onApplyBatchPageRange: (ids: string[], request: BatchPageRangeRequest) => Promise<void>;
   onClearQueue: () => void;
   onStartPrint: () => void;
+  onPausePrint: () => void;
+  onResumePrint: () => void;
+  onCancelPrint: () => void;
   sortRule: QueueSortRule | null;
   manualOrder: boolean;
   onApplySort: (rule: QueueSortRule) => void;
@@ -144,6 +152,7 @@ export function PrintQueue({
   items,
   globalSettings,
   isPrinting,
+  isPaused,
   colorEnabled = true,
   duplexEnabled = true,
   printer,
@@ -154,8 +163,12 @@ export function PrintQueue({
   onPreview,
   onUpdateOverride,
   onBatchUpdateOverride,
+  onApplyBatchPageRange,
   onClearQueue,
   onStartPrint,
+  onPausePrint,
+  onResumePrint,
+  onCancelPrint,
   sortRule,
   manualOrder,
   onApplySort,
@@ -169,6 +182,25 @@ export function PrintQueue({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [batchMenuOpen, setBatchMenuOpen] = useState(false);
   const [batchCopies, setBatchCopies] = useState(1);
+  const [batchPageRangeMode, setBatchPageRangeMode] = useState<'all' | 'odd' | 'even' | 'first' | 'custom'>('all');
+  const [batchPageCount, setBatchPageCount] = useState(2);
+  const [batchPageExpression, setBatchPageExpression] = useState('1-2');
+  const [batchPageApplying, setBatchPageApplying] = useState(false);
+
+  const handleApplyBatchPageRange = async () => {
+    const request: BatchPageRangeRequest =
+      batchPageRangeMode === 'first'
+        ? { mode: 'first', count: batchPageCount }
+        : batchPageRangeMode === 'custom'
+          ? { mode: 'custom', expression: batchPageExpression }
+          : { mode: batchPageRangeMode };
+    setBatchPageApplying(true);
+    try {
+      await onApplyBatchPageRange(targetIds, request);
+    } finally {
+      setBatchPageApplying(false);
+    }
+  };
   const batchMenuContainerRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const dragListRef = useRef<HTMLDivElement | null>(null);
@@ -419,6 +451,61 @@ export function PrintQueue({
               <div className="batch-settings-popover">
                 <div className="batch-pop-header">
                   <span>批量设置参数 ({targetLabel})</span>
+                </div>
+
+                <div className="batch-pop-section">
+                  <div className="batch-pop-label">页码范围（仅 PDF / Office）</div>
+                  <select
+                    aria-label="批量页码范围预设"
+                    className="batch-page-range-select"
+                    value={batchPageRangeMode}
+                    disabled={batchPageApplying}
+                    onChange={(event) =>
+                      setBatchPageRangeMode(event.target.value as typeof batchPageRangeMode)
+                    }
+                  >
+                    <option value="all">全部页</option>
+                    <option value="odd">仅奇数页</option>
+                    <option value="even">仅偶数页</option>
+                    <option value="first">只打前 N 页</option>
+                    <option value="custom">自定义页码</option>
+                  </select>
+                  {batchPageRangeMode === 'first' && (
+                    <label className="batch-page-range-input-row">
+                      <span>前</span>
+                      <input
+                        aria-label="前 N 页的 N"
+                        type="number"
+                        min={1}
+                        max={999999}
+                        value={batchPageCount}
+                        disabled={batchPageApplying}
+                        onChange={(event) => setBatchPageCount(Number(event.target.value))}
+                      />
+                      <span>页</span>
+                    </label>
+                  )}
+                  {batchPageRangeMode === 'custom' && (
+                    <input
+                      aria-label="自定义页码表达式"
+                      className="batch-page-range-expression"
+                      value={batchPageExpression}
+                      placeholder="例如 1,3,5-8"
+                      disabled={batchPageApplying}
+                      onChange={(event) => setBatchPageExpression(event.target.value)}
+                    />
+                  )}
+                  <div className="batch-page-range-hint">
+                    图片、文本等其他类型会跳过并提示；前 N 页按每份文档页数截断。
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-batch-pop active-btn"
+                    disabled={batchPageApplying || targetIds.length === 0}
+                    onClick={() => void handleApplyBatchPageRange()}
+                  >
+                    {batchPageApplying ? '正在准备并应用…' : '应用页码范围'}
+                  </button>
                 </div>
 
                 {/* 色彩设置 */}
@@ -685,6 +772,21 @@ export function PrintQueue({
           >
             <Trash size={14} /> 清空
           </button>
+
+          {isPrinting && (
+            <Button
+              size="small"
+              icon={isPaused ? <Play size={14} /> : <Pause size={14} />}
+              onClick={isPaused ? onResumePrint : onPausePrint}
+            >
+              {isPaused ? '继续' : '暂停'}
+            </Button>
+          )}
+          {isPrinting && (
+            <Button size="small" danger icon={<Square size={14} />} onClick={onCancelPrint}>
+              停止
+            </Button>
+          )}
           <button
             type="button"
             className="btn-primary-print"
@@ -693,8 +795,12 @@ export function PrintQueue({
           >
             {isPrinting ? (
               <>
-                <Loader2 size={16} className="spin" />
-                <span>打印中...</span>
+                {isPaused ? (
+                  <Pause size={16} />
+                ) : (
+                  <Loader2 size={16} className="spin" />
+                )}
+                <span>{isPaused ? '已暂停' : '打印中...'}</span>
               </>
             ) : (
               <>

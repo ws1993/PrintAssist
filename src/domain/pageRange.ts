@@ -1,3 +1,5 @@
+import type { SupportedDocumentKind } from './queueTypes';
+import { formatPageNumbersToRanges } from './pageSelection';
 export type PageRangeMode = 'all' | 'custom';
 
 export interface PageRangeInput {
@@ -92,4 +94,117 @@ export function describePageRange(pageRange: PageRangeInput): string {
     return '全部页';
   }
   return pageRange.expression.trim() || '未指定';
+}
+
+export type BatchPageRangeRequest =
+  | { mode: 'all' }
+  | { mode: 'odd' }
+  | { mode: 'even' }
+  | { mode: 'first'; count: number }
+  | { mode: 'custom'; expression: string };
+
+export interface BatchPageRangeItem {
+  id: string;
+  fileName: string;
+  kind: SupportedDocumentKind;
+  pageCount: number | null;
+  pageRangeSupported?: boolean | null;
+}
+
+export interface BatchPageRangeUpdate {
+  id: string;
+  pageRange: PageRangeInput;
+}
+
+export type BatchPageRangeResolution =
+  | {
+      ok: true;
+      updates: BatchPageRangeUpdate[];
+      skipped: string[];
+      truncated: Array<{ fileName: string; actualCount: number }>;
+    }
+  | { ok: false; fileName: string; message: string; skipped: string[] };
+
+/** Expand one batch request against each PDF/Office document's own page count. */
+export function resolveBatchPageRange(
+  items: BatchPageRangeItem[],
+  request: BatchPageRangeRequest,
+): BatchPageRangeResolution {
+  const isSupported = (item: BatchPageRangeItem) =>
+    ['pdf', 'word', 'excel', 'powerpoint'].includes(item.kind);
+  const supportedItems = items.filter(isSupported);
+  const skipped = items.filter((item) => !isSupported(item)).map((item) => item.fileName);
+
+  if (supportedItems.length === 0) {
+    return {
+      ok: false,
+      fileName: '',
+      message: '所选文件中没有可设置页码范围的 PDF 或 Office 文档',
+      skipped,
+    };
+  }
+  if (request.mode === 'first' && (!Number.isInteger(request.count) || request.count < 1)) {
+    return { ok: false, fileName: '', message: '前 N 页的 N 必须是大于 0 的整数', skipped };
+  }
+
+  const updates: BatchPageRangeUpdate[] = [];
+  const truncated: Array<{ fileName: string; actualCount: number }> = [];
+  for (const item of supportedItems) {
+    if (request.mode === 'all') {
+      updates.push({ id: item.id, pageRange: { mode: 'all', expression: '' } });
+      continue;
+    }
+    if (item.kind === 'pdf' && item.pageRangeSupported === false) {
+      return {
+        ok: false,
+        fileName: item.fileName,
+        message: '此 PDF 无法按页码提取，请先修复 PDF 或选择全部页',
+        skipped,
+      };
+    }
+    if (request.mode === 'custom') {
+      const parsed = parsePageRangeExpression(request.expression, item.pageCount ?? undefined);
+      if (!parsed.ok) return { ok: false, fileName: item.fileName, message: parsed.message, skipped };
+      updates.push({
+        id: item.id,
+        pageRange: { mode: 'custom', expression: request.expression.trim() },
+      });
+      continue;
+    }
+    if (!item.pageCount || item.pageCount < 1) {
+      return {
+        ok: false,
+        fileName: item.fileName,
+        message: '无法确定文档总页数，请等待页数分析完成后重试',
+        skipped,
+      };
+    }
+
+    let pages: number[];
+    if (request.mode === 'odd' || request.mode === 'even') {
+      const parity = request.mode === 'odd' ? 1 : 0;
+      pages = Array.from({ length: item.pageCount }, (_, index) => index + 1).filter(
+        (page) => page % 2 === parity,
+      );
+    } else {
+      const count = Math.min(request.count, item.pageCount);
+      pages = Array.from({ length: count }, (_, index) => index + 1);
+      if (request.count > item.pageCount) {
+        truncated.push({ fileName: item.fileName, actualCount: item.pageCount });
+      }
+    }
+    if (pages.length === 0) {
+      return {
+        ok: false,
+        fileName: item.fileName,
+        message: '此预设在该文档中没有可打印页',
+        skipped,
+      };
+    }
+    updates.push({
+      id: item.id,
+      pageRange: { mode: 'custom', expression: formatPageNumbersToRanges(pages) },
+    });
+  }
+  return { ok: true, updates, skipped, truncated };
 }

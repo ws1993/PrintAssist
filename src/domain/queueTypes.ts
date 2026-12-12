@@ -25,6 +25,11 @@ export interface QueueItem {
   fileName: string;
   kind: SupportedDocumentKind;
   pageCount: number | null;
+  /**
+   * `false` 表示只有 WinRT 能读出页数（lopdf 解析失败），
+   * 无法做页码提取，界面必须禁用自定义页码。
+   */
+  pageRangeSupported?: boolean | null;
   status: QueueItemStatus;
   override: FileSettingsOverride;
   errorMessage?: string;
@@ -53,6 +58,8 @@ export interface PrintJobSummary {
 export interface QueueState {
   items: QueueItem[];
   isPrinting: boolean;
+  /** 批次被暂停（用户操作或单份超时自动暂停）。 */
+  isPaused: boolean;
   lastSummary: PrintJobSummary | null;
   /** 当前生效的排序规则；为 null 表示从未按规则排过。 */
   sortRule: QueueSortRule | null;
@@ -64,6 +71,7 @@ export function createEmptyQueueState(): QueueState {
   return {
     items: [],
     isPrinting: false,
+    isPaused: false,
     lastSummary: null,
     sortRule: null,
     manualOrder: false,

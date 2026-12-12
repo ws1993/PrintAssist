@@ -98,6 +98,17 @@ export function FileSettingsDrawer({
   const isPageCountKnown = preparedPreview !== null || itemPageCount !== null;
   const actualPages = preparedPreview?.pageCount ?? itemPageCount ?? 1;
 
+  // 只拿到 WinRT 页数的 PDF 无法做页码提取，自定义页码必须禁用。
+  const pageRangeSupported = item?.pageRangeSupported !== false;
+
+  // 探测结果晚到或被清空时，避免留下一个「设了也打不出来」的自定义页码。
+  useEffect(() => {
+    if (!pageRangeSupported) {
+      setUseCustomPages(false);
+      setRangeQuickMode('all');
+    }
+  }, [pageRangeSupported]);
+
   // 双面可用性 = 打印机能力 且 文件类型能真正下发双面（文本文件走关联程序，不能）
   const duplexAvailability = resolveDuplexAvailability({
     printerDuplexEnabled: duplexEnabled,
@@ -121,7 +132,7 @@ export function FileSettingsDrawer({
       item.override.sidesMode !== undefined || item.override.flipMode !== undefined,
     );
     setUseCustomCopies(item.override.copies !== undefined);
-    setUseCustomPages(item.override.pageRange !== undefined);
+    setUseCustomPages(item.override.pageRange?.mode === 'custom');
     setColorMode(merged.colorMode);
     setSidesMode(duplexAvailability.enabled ? merged.sidesMode : 'simplex');
     setFlipMode(merged.flipMode);
@@ -214,6 +225,7 @@ export function FileSettingsDrawer({
   );
 
   const handleQuickModeChange = (value: 'all' | 'odd' | 'even' | 'custom') => {
+    if (value === 'custom' && !pageRangeSupported) return;
     if ((value === 'odd' || value === 'even') && !isPageCountKnown) return;
     setRangeQuickMode(value);
     if (value === 'all') {
@@ -235,6 +247,7 @@ export function FileSettingsDrawer({
   };
 
   const handleCustomPagesToggle = (checked: boolean) => {
+    if (!pageRangeSupported) return;
     setUseCustomPages(checked);
     if (checked) {
       setRangeQuickMode('custom');
@@ -365,8 +378,21 @@ export function FileSettingsDrawer({
               <BookOpen size={15} />
               <Typography.Text strong>页码范围选择</Typography.Text>
             </div>
-            <Switch checked={useCustomPages} onChange={handleCustomPagesToggle} />
+            <Switch
+              checked={useCustomPages}
+              onChange={handleCustomPagesToggle}
+              disabled={!pageRangeSupported}
+            />
           </div>
+
+
+          {!pageRangeSupported && (
+            <Alert
+              type="warning"
+              showIcon
+              message="该 PDF 只能读取页数，无法按页码提取，已禁用自定义页码。"
+            />
+          )}
 
           <div className="page-mode-row">
             <Segmented
@@ -377,7 +403,7 @@ export function FileSettingsDrawer({
                 { label: '全部页', value: 'all' },
                 { label: '仅奇数页', value: 'odd', disabled: !isPageCountKnown },
                 { label: '仅偶数页', value: 'even', disabled: !isPageCountKnown },
-                { label: '自定义', value: 'custom' },
+                { label: '自定义', value: 'custom', disabled: !pageRangeSupported },
               ]}
             />
           </div>
@@ -400,7 +426,7 @@ export function FileSettingsDrawer({
 
           <div className="page-range-input-wrap">
             <Input
-              disabled={!useCustomPages}
+              disabled={!useCustomPages || !pageRangeSupported}
               value={pageExpression}
               placeholder={isPageCountKnown ? `例如 1, 3, 5-${actualPages}` : '例如 1, 3, 5-8'}
               onChange={(event) => {

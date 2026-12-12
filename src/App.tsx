@@ -17,17 +17,22 @@ import {
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import {
+  cancelPrintBatch,
   checkForAppUpdate,
   expandFilePaths,
   isTauriRuntime,
   listSystemPrinters,
+  pausePrintBatch,
   pickFiles,
   pickFolderFiles,
+  prepareDocumentPreview,
   probeDocumentInfo,
   probeFileTimes,
+  resumePrintBatch,
   runPrintBatch,
   subscribeIncomingFiles,
   subscribeNativeDragDrop,
+  subscribePrintBatchProgress,
 } from './api/nativeBridge';
 
 import {
@@ -53,7 +58,12 @@ import {
 import { createEmptyQueueState, type QueueItem } from './domain/queueTypes';
 import { selectPrintableItems } from './domain/printBatch';
 import { SORT_FIELD_LABELS } from './domain/queueSort';
-import { parsePageRangeExpression } from './domain/pageRange';
+import {
+  parsePageRangeExpression,
+  resolveBatchPageRange,
+  type BatchPageRangeRequest,
+} from './domain/pageRange';
+
 import { PrintQueue } from './features/queue/PrintQueue';
 import { createPrintSummary, queueReducer } from './features/queue/queueReducer';
 import { PrintSummary } from './features/results/PrintSummary';
@@ -242,9 +252,14 @@ export function App() {
     for (const item of unprobed) {
       void (async () => {
         try {
-          const { pageCount } = await probeDocumentInfo(item.path);
+          const { pageCount, pageRangeSupported } = await probeDocumentInfo(item.path);
           if (pageCount !== null && pageCount > 0) {
-            dispatch({ type: 'set_item_page_count', id: item.id, pageCount });
+            dispatch({
+              type: 'set_item_page_count',
+              id: item.id,
+              pageCount,
+              pageRangeSupported,
+            });
           }
         } catch {
           // ignore
@@ -252,6 +267,72 @@ export function App() {
       })();
     }
   }, [queueState.items]);
+
+  // 批次进度事件：逐份更新状态，并把暂停/超时反馈到界面。
+  useEffect(() => {
+    const mapStatus = (status?: string | null): 'succeeded' | 'failed' | 'skipped' =>
+      status === 'succeeded' ? 'succeeded' : status === 'skipped' ? 'skipped' : 'failed';
+
+    return subscribePrintBatchProgress((progress) => {
+      switch (progress.kind) {
+        case 'paused':
+          dispatch({ type: 'pause_print' });
+          return;
+        case 'resumed':
+          dispatch({ type: 'resume_print' });
+          return;
+        case 'timed_out':
+          message.warning(
+            `有文件 ${progress.timeoutSecs ?? 180} 秒无响应，已自动暂停整批。可继续或停止打印。`,
+          );
+          return;
+        case 'started':
+          if (progress.queueItemId) {
+            dispatch({ type: 'set_item_status', id: progress.queueItemId, status: 'printing' });
+          }
+          return;
+        case 'finished':
+          if (progress.queueItemId) {
+            dispatch({
+              type: 'set_item_status',
+              id: progress.queueItemId,
+              status: mapStatus(progress.status),
+              errorMessage: progress.message ?? undefined,
+            });
+          }
+          return;
+        default:
+          return;
+      }
+    });
+  }, []);
+
+  const handlePausePrint = async () => {
+    try {
+      await pausePrintBatch();
+      dispatch({ type: 'pause_print' });
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '暂停打印失败');
+    }
+  };
+
+  const handleResumePrint = async () => {
+    try {
+      await resumePrintBatch();
+      dispatch({ type: 'resume_print' });
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '继续打印失败');
+    }
+  };
+
+  const handleCancelPrint = async () => {
+    try {
+      await cancelPrintBatch();
+      message.info('已请求停止：不再派发后续文件，当前这份可能仍会打印完成');
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '停止打印失败');
+    }
+  };
 
   const handlePickFiles = async () => {
     try {
@@ -374,8 +455,85 @@ export function App() {
       const payload = buildItemPayload(item);
       if (!payload) return null;
       payloads.push(payload);
+
     }
     return payloads;
+  };
+
+  const handleApplyBatchPageRange = async (ids: string[], request: BatchPageRangeRequest) => {
+    const targetItems = queueState.items.filter((item) => ids.includes(item.id));
+    const supportedItems = targetItems.filter((item) =>
+      ['pdf', 'word', 'excel', 'powerpoint'].includes(item.kind),
+    );
+    const needsPageCount = request.mode !== 'all';
+    const pageCounts = new Map<string, number>();
+    const unsupportedRanges = new Set<string>();
+    const skippedNames = targetItems
+      .filter((item) => !['pdf', 'word', 'excel', 'powerpoint'].includes(item.kind))
+      .map((item) => item.fileName);
+
+    try {
+      for (const item of supportedItems) {
+        if (!needsPageCount) continue;
+        let pageCount = item.pageCount;
+        let pageRangeSupported = item.pageRangeSupported;
+        if (item.kind === 'pdf' && (pageCount === null || pageRangeSupported == null)) {
+          const probe = await probeDocumentInfo(item.path);
+          pageCount = probe.pageCount ?? pageCount;
+          pageRangeSupported = probe.pageRangeSupported ?? pageRangeSupported;
+        }
+        if (item.kind === 'pdf' && pageRangeSupported === false) {
+          unsupportedRanges.add(item.id);
+          if (pageCount && pageCount > 0) pageCounts.set(item.id, pageCount);
+          continue;
+        }
+        if (!pageCount || pageCount < 1) {
+          pageCount = (await prepareDocumentPreview(item.path)).pageCount;
+        }
+        pageCounts.set(item.id, pageCount);
+      }
+    } catch (error) {
+      const skippedSuffix = skippedNames.length > 0
+        ? `；以下非 PDF/Office 文件已跳过：${skippedNames.join('、')}`
+        : '';
+      message.error(
+        `批量页码范围未应用：${error instanceof Error ? error.message : String(error)}${skippedSuffix}`,
+      );
+      return;
+    }
+
+    const resolution = resolveBatchPageRange(
+      targetItems.map((item) => ({
+        id: item.id,
+        fileName: item.fileName,
+        kind: item.kind,
+        pageCount: pageCounts.get(item.id) ?? item.pageCount,
+        pageRangeSupported: unsupportedRanges.has(item.id) ? false : item.pageRangeSupported,
+      })),
+      request,
+    );
+    if (!resolution.ok) {
+      const filePrefix = resolution.fileName ? `${resolution.fileName}：` : '';
+      const skippedSuffix = resolution.skipped.length > 0
+        ? `；以下非 PDF/Office 文件已跳过：${resolution.skipped.join('、')}`
+        : '';
+      message.error(`批量页码范围未应用。${filePrefix}${resolution.message}${skippedSuffix}`);
+      return;
+    }
+
+    dispatch({ type: 'batch_update_page_ranges', updates: resolution.updates });
+    if (resolution.skipped.length > 0) {
+      message.warning(
+        `已更新 ${resolution.updates.length} 个 PDF/Office；跳过：${resolution.skipped.join('、')}`,
+      );
+    } else {
+      message.success(`已更新 ${resolution.updates.length} 个 PDF/Office 的页码范围`);
+    }
+    if (resolution.truncated.length > 0) {
+      message.info(
+        `前 N 页已按实际页数截断：${resolution.truncated.map((item) => `${item.fileName}（${item.actualCount} 页）`).join('、')}`,
+      );
+    }
   };
 
   const confirmOfficePrinting = async (payloads: PrintQueueItemPayload[]): Promise<boolean> => {
@@ -705,6 +863,7 @@ export function App() {
               items={queueState.items}
               globalSettings={effectiveGlobalSettings}
               isPrinting={queueState.isPrinting}
+              isPaused={queueState.isPaused}
               colorEnabled={availability.colorEnabled}
               duplexEnabled={availability.duplexEnabled}
               printer={selectedPrinter}
@@ -720,12 +879,16 @@ export function App() {
               onUpdateOverride={(id, override) =>
                 dispatch({ type: 'update_override', id, override })
               }
+              onApplyBatchPageRange={handleApplyBatchPageRange}
               onBatchUpdateOverride={(ids, overridePatch) => {
                 dispatch({ type: 'batch_update_override', ids, overridePatch });
                 message.success(`已批量更新 ${ids.length} 个文件的打印设置`);
               }}
               onClearQueue={() => dispatch({ type: 'clear_queue' })}
               onStartPrint={() => void executePrint(false)}
+              onPausePrint={() => void handlePausePrint()}
+              onResumePrint={() => void handleResumePrint()}
+              onCancelPrint={() => void handleCancelPrint()}
               onPickFiles={() => void handlePickFiles()}
               sortRule={queueState.sortRule}
               manualOrder={queueState.manualOrder}

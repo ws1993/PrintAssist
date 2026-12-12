@@ -45,19 +45,95 @@ export async function runPrintBatch(request: PrintBatchRequest): Promise<PrintBa
   return invokeCommand<PrintBatchResult>('run_print_batch', { request });
 }
 
-export interface DocumentProbeResult {
-  page_count?: number | null;
+export type PrintBatchProgressKind =
+  | 'started'
+  | 'finished'
+  | 'timed_out'
+  | 'paused'
+  | 'resumed'
+  | 'cancelled';
+
+export interface PrintBatchProgress {
+  kind: PrintBatchProgressKind;
+  queueItemId?: string | null;
+  status?: string | null;
+  message?: string | null;
+  completed?: number | null;
+  total?: number | null;
+  timeoutSecs?: number | null;
 }
 
-export async function probeDocumentInfo(path: string): Promise<{ pageCount: number | null }> {
+export async function pausePrintBatch(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invokeCommand<void>('pause_print_batch');
+}
+
+export async function resumePrintBatch(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invokeCommand<void>('resume_print_batch');
+}
+
+export async function cancelPrintBatch(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invokeCommand<void>('cancel_print_batch');
+}
+
+export function subscribePrintBatchProgress(
+  onProgress: (progress: PrintBatchProgress) => void,
+): () => void {
   if (!isTauriRuntime()) {
-    return { pageCount: null };
+    return () => undefined;
+  }
+
+  let disposed = false;
+  let unlisten: (() => void) | undefined;
+
+  void import('@tauri-apps/api/event').then(({ listen }) => {
+    if (disposed) {
+      return;
+    }
+    void listen<PrintBatchProgress>('print-batch-progress', (event) => {
+      if (event.payload) {
+        onProgress(event.payload);
+      }
+    }).then((stop) => {
+      if (disposed) {
+        stop();
+        return;
+      }
+      unlisten = stop;
+    });
+  });
+
+  return () => {
+    disposed = true;
+    unlisten?.();
+  };
+}
+
+export interface DocumentProbeResult {
+  page_count?: number | null;
+  page_range_supported?: boolean | null;
+}
+
+export interface DocumentProbeInfo {
+  pageCount: number | null;
+  /** `false` 表示只有 WinRT 给出页数，页码提取不可用。 */
+  pageRangeSupported: boolean | null;
+}
+
+export async function probeDocumentInfo(path: string): Promise<DocumentProbeInfo> {
+  if (!isTauriRuntime()) {
+    return { pageCount: null, pageRangeSupported: null };
   }
   try {
     const res = await invokeCommand<DocumentProbeResult>('probe_document_info', { path });
-    return { pageCount: res.page_count ?? null };
+    return {
+      pageCount: res.page_count ?? null,
+      pageRangeSupported: res.page_range_supported ?? null,
+    };
   } catch {
-    return { pageCount: null };
+    return { pageCount: null, pageRangeSupported: null };
   }
 }
 

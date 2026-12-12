@@ -20,13 +20,21 @@ export type QueueAction =
   | { type: 'batch_remove'; ids: string[] }
   | { type: 'clear_queue' }
   | { type: 'update_override'; id: string; override: FileSettingsOverride }
+  | { type: 'batch_update_page_ranges'; updates: Array<{ id: string; pageRange: FileSettingsOverride['pageRange'] }> }
   | { type: 'batch_update_override'; ids: string[]; overridePatch: Partial<FileSettingsOverride> }
   | { type: 'set_item_status'; id: string; status: QueueItem['status']; errorMessage?: string }
-  | { type: 'set_item_page_count'; id: string; pageCount: number }
+  | {
+      type: 'set_item_page_count';
+      id: string;
+      pageCount: number;
+      pageRangeSupported?: boolean | null;
+    }
   | { type: 'apply_sort'; rule: QueueSortRule }
   | { type: 'reorder_item'; id: string; toIndex: number }
   | { type: 'begin_print'; ids: string[] }
   | { type: 'finish_print'; summary: PrintJobSummary }
+  | { type: 'pause_print' }
+  | { type: 'resume_print' }
   | { type: 'retry_failed'; ids: string[] }
   | { type: 'move_item'; id: string; direction: 'up' | 'down' };
 
@@ -173,6 +181,19 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
       };
     }
 
+    case 'batch_update_page_ranges': {
+      const rangeById = new Map(action.updates.map(({ id, pageRange }) => [id, pageRange]));
+      return {
+        ...state,
+        items: state.items.map((item) => {
+          const pageRange = rangeById.get(item.id);
+          return pageRange
+            ? { ...item, override: { ...item.override, pageRange } }
+            : item;
+        }),
+      };
+    }
+
     case 'set_item_page_count':
       return {
         ...state,
@@ -181,6 +202,7 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
             ? {
                 ...item,
                 pageCount: action.pageCount,
+                pageRangeSupported: action.pageRangeSupported ?? item.pageRangeSupported ?? null,
               }
             : item,
         ),
@@ -201,11 +223,18 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
         ),
       };
 
+    case 'pause_print':
+      return { ...state, isPaused: true };
+
+    case 'resume_print':
+      return { ...state, isPaused: false };
+
     case 'begin_print': {
       const targetIds = new Set(action.ids);
       return {
         ...state,
         isPrinting: true,
+        isPaused: false,
         lastSummary: null,
         items: state.items.map((item) => {
           if (!targetIds.has(item.id)) return item;
@@ -224,6 +253,7 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
       return {
         ...state,
         isPrinting: false,
+        isPaused: false,
         lastSummary: action.summary,
         items: state.items.map((item) => {
           const resultItem = resultById.get(item.id);
