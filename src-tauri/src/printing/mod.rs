@@ -1,3 +1,4 @@
+pub mod batch;
 pub mod job_runner;
 
-pub use job_runner::run_print_batch_sync;
+pub use batch::{BatchControl, DEFAULT_ITEM_TIMEOUT};

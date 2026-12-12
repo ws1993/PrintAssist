@@ -3,12 +3,16 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_dialog::DialogExt;
 
+use std::sync::{Arc, Mutex, OnceLock};
+
 use crate::contracts::{
-    PrintBatchRequest, PrintBatchResult, ProxyConfig, SystemPrinter, UpdateCheckResult,
+    PrintBatchProgressEvent, PrintBatchRequest, PrintBatchResult, PrintQueueItemPayload,
+    ProxyConfig, SystemPrinter, UpdateCheckResult,
 };
 use crate::ingress::{collect_path_argument, is_supported_file};
 use crate::printers;
-use crate::printing::run_print_batch_sync;
+use crate::printing::batch::{drive_batch, BatchControl, BatchEvent, DEFAULT_ITEM_TIMEOUT};
+use crate::printing::job_runner::print_single_item;
 
 const GITHUB_LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/ws1993/PrintAssist/releases/latest";
@@ -84,7 +88,7 @@ fn launch_nsis_installer(installer_path: &Path) -> Result<(), String> {
              }}\r\n\
              Write-UpdateLog \"starting installer: $installer\"\r\n\
              try {{\r\n\
-               $process = Start-Process -FilePath $installer -PassThru\r\n\
+               $process = Start-Process -FilePath $installer -ArgumentList '/UPDATE' -PassThru\r\n\
                Write-UpdateLog (\"installer pid=\" + $process.Id)\r\n\
              }} catch {{\r\n\
                Write-UpdateLog (\"Start-Process failed: \" + $_.Exception.Message)\r\n\
@@ -214,10 +218,150 @@ pub async fn expand_file_paths(paths: Vec<String>) -> Result<Vec<String>, String
 }
 
 #[tauri::command]
-pub async fn run_print_batch(request: PrintBatchRequest) -> Result<PrintBatchResult, String> {
-    tauri::async_runtime::spawn_blocking(move || run_print_batch_sync(request))
-        .await
-        .map_err(|error| format!("print batch task failed: {error}"))
+pub async fn run_print_batch(
+    app: AppHandle,
+    request: PrintBatchRequest,
+) -> Result<PrintBatchResult, String> {
+    let control = Arc::new(BatchControl::new());
+    {
+        let mut slot = active_batch_slot()
+            .lock()
+            .map_err(|_| "打印控制状态不可用".to_string())?;
+        if slot.is_some() {
+            return Err("已有打印批次在执行，请先停止当前批次".to_string());
+        }
+        *slot = Some(Arc::clone(&control));
+    }
+    // 无论正常返回还是线程 panic，都要释放批次占用。
+    let _active_batch = ActiveBatchGuard;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        drive_batch(
+            request.items,
+            control,
+            DEFAULT_ITEM_TIMEOUT,
+            execute_print_item,
+            move |event| {
+                let _ = app.emit("print-batch-progress", progress_event(event));
+            },
+        )
+    })
+    .await
+    .map_err(|error| format!("print batch task failed: {error}"))
+}
+
+#[tauri::command]
+pub fn pause_print_batch() -> Result<(), String> {
+    with_active_batch(BatchControl::pause)
+}
+
+#[tauri::command]
+pub fn resume_print_batch() -> Result<(), String> {
+    with_active_batch(BatchControl::resume)
+}
+
+#[tauri::command]
+pub fn cancel_print_batch() -> Result<(), String> {
+    with_active_batch(BatchControl::cancel)
+}
+
+/// 当前批次的控制权，同一时间只允许一个批次。
+fn active_batch_slot() -> &'static Mutex<Option<Arc<BatchControl>>> {
+    static SLOT: OnceLock<Mutex<Option<Arc<BatchControl>>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+
+struct ActiveBatchGuard;
+
+impl Drop for ActiveBatchGuard {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = active_batch_slot().lock() {
+            *slot = None;
+        }
+    }
+}
+
+fn with_active_batch(action: impl FnOnce(&BatchControl)) -> Result<(), String> {
+    let slot = active_batch_slot()
+        .lock()
+        .map_err(|_| "打印控制状态不可用".to_string())?;
+    match slot.as_ref() {
+        Some(control) => {
+            action(control);
+            Ok(())
+        }
+        None => Err("当前没有正在执行的打印批次".to_string()),
+    }
+}
+
+/// 把单份打印机适配成调度器需要的 `Result` 约定。
+fn execute_print_item(item: PrintQueueItemPayload) -> Result<(), String> {
+    let outcome = print_single_item(item);
+    match outcome.status.as_str() {
+        "succeeded" => Ok(()),
+        _ => Err(outcome.message.unwrap_or_else(|| "打印失败".to_string())),
+    }
+}
+
+fn progress_event(event: BatchEvent) -> PrintBatchProgressEvent {
+    let empty = PrintBatchProgressEvent {
+        kind: String::new(),
+        queue_item_id: None,
+        status: None,
+        message: None,
+        completed: None,
+        total: None,
+        timeout_secs: None,
+    };
+    match event {
+        BatchEvent::Started {
+            queue_item_id,
+            completed,
+            total,
+        } => PrintBatchProgressEvent {
+            kind: "started".to_string(),
+            queue_item_id: Some(queue_item_id),
+            completed: Some(completed),
+            total: Some(total),
+            ..empty
+        },
+        BatchEvent::Finished {
+            queue_item_id,
+            status,
+            message,
+            completed,
+            total,
+        } => PrintBatchProgressEvent {
+            kind: "finished".to_string(),
+            queue_item_id: Some(queue_item_id),
+            status: Some(status),
+            message,
+            completed: Some(completed),
+            total: Some(total),
+            ..empty
+        },
+        BatchEvent::TimedOut {
+            queue_item_id,
+            timeout_secs,
+        } => PrintBatchProgressEvent {
+            kind: "timed_out".to_string(),
+            queue_item_id: Some(queue_item_id),
+            timeout_secs: Some(timeout_secs),
+            ..empty
+        },
+        BatchEvent::Paused => PrintBatchProgressEvent {
+            kind: "paused".to_string(),
+            ..empty
+        },
+        BatchEvent::Resumed => PrintBatchProgressEvent {
+            kind: "resumed".to_string(),
+            ..empty
+        },
+        BatchEvent::Cancelled => PrintBatchProgressEvent {
+            kind: "cancelled".to_string(),
+            ..empty
+        },
+    }
 }
 
 #[tauri::command]
@@ -443,6 +587,9 @@ pub async fn open_release_page() -> Result<(), String> {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct DocumentProbeResult {
     pub page_count: Option<u32>,
+    /// `Some(false)` means only WinRT could read the PDF: the page count is
+    /// known but custom page ranges cannot be honoured, so the UI disables them.
+    pub page_range_supported: Option<bool>,
 }
 
 #[tauri::command]
@@ -450,7 +597,10 @@ pub async fn probe_document_info(path: String) -> Result<DocumentProbeResult, St
     tauri::async_runtime::spawn_blocking(move || {
         let p = Path::new(&path);
         if !p.exists() {
-            return Ok(DocumentProbeResult { page_count: None });
+            return Ok(DocumentProbeResult {
+                page_count: None,
+                page_range_supported: None,
+            });
         }
         let ext = p
             .extension()
@@ -458,12 +608,12 @@ pub async fn probe_document_info(path: String) -> Result<DocumentProbeResult, St
             .unwrap_or("")
             .to_lowercase();
 
-        // 1. PDF page count via lopdf
+        // 1. PDF page count via the shared lenient loader
         if ext == "pdf" {
-            if let Ok(doc) = lopdf::Document::load(p) {
-                let pages = doc.get_pages().len() as u32;
+            if let Ok(count) = crate::documents::pdf_load::count_pdf_pages(p) {
                 return Ok(DocumentProbeResult {
-                    page_count: Some(pages.max(1)),
+                    page_count: Some(count.pages),
+                    page_range_supported: Some(count.page_range_supported),
                 });
             }
         }
@@ -476,6 +626,7 @@ pub async fn probe_document_info(path: String) -> Result<DocumentProbeResult, St
         if image_exts.contains(&ext.as_str()) {
             return Ok(DocumentProbeResult {
                 page_count: Some(1),
+                page_range_supported: None,
             });
         }
 
@@ -486,11 +637,15 @@ pub async fn probe_document_info(path: String) -> Result<DocumentProbeResult, St
                 let pages = ((line_count as u32 + 59) / 60).max(1);
                 return Ok(DocumentProbeResult {
                     page_count: Some(pages),
+                    page_range_supported: None,
                 });
             }
         }
 
-        Ok(DocumentProbeResult { page_count: None })
+        Ok(DocumentProbeResult {
+            page_count: None,
+            page_range_supported: None,
+        })
     })
     .await
     .map_err(|error| format!("probe task failed: {error}"))?

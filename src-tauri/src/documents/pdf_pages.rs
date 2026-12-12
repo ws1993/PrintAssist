@@ -20,8 +20,9 @@ pub fn extract_pages_to_temp_pdf(
         return Err(format!("文件不存在：{}", source_pdf.display()));
     }
 
-    let mut document =
-        Document::load(source_pdf).map_err(|error| format!("读取 PDF 失败：{error}"))?;
+    // Shared lenient loader: recovers files whose tail xref section is broken,
+    // so page-range printing keeps working for them.
+    let mut document = super::pdf_load::load_pdf_lenient(source_pdf)?.document;
 
     let page_map = document.get_pages();
     let total_pages = page_map.len() as u32;

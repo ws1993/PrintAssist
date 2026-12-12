@@ -211,14 +211,11 @@ fn move_to_preview_cache(generated: &Path, destination: &Path) -> Result<(), Str
 }
 
 fn pdf_page_count(path: &Path) -> Result<u32, String> {
-    let document = lopdf::Document::load(path)
+    // Shared lenient loader: files with a broken tail would otherwise fail here
+    // even though WinRT renders them fine.
+    let count = crate::documents::pdf_load::count_pdf_pages(path)
         .map_err(|error| format!("无法读取预览 PDF（{}）: {error}", path.display()))?;
-    let page_count = u32::try_from(document.get_pages().len())
-        .map_err(|_| "PDF 页数超出支持范围".to_string())?;
-    if page_count == 0 {
-        return Err("PDF 不含可预览页面".to_string());
-    }
-    Ok(page_count)
+    Ok(count.pages)
 }
 
 #[tauri::command]

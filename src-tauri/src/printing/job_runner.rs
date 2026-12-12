@@ -3,9 +3,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
-use crate::contracts::{
-    PrintBatchRequest, PrintBatchResult, PrintBatchResultItem, PrintQueueItemPayload,
-};
+use crate::contracts::{PrintBatchResultItem, PrintQueueItemPayload};
 use crate::documents::office::convert_office_to_pdf;
 use crate::documents::pdf_pages::extract_pages_to_temp_pdf;
 #[cfg(windows)]
@@ -17,31 +15,7 @@ use crate::printers;
 /// Keep temp PDFs alive long enough for those fallbacks.
 const TEMP_PRINT_FILE_RETENTION: Duration = Duration::from_secs(180);
 
-pub fn run_print_batch_sync(request: PrintBatchRequest) -> PrintBatchResult {
-    let mut results = Vec::new();
-    let mut succeeded = 0_u32;
-    let mut failed = 0_u32;
-    let mut skipped = 0_u32;
-
-    for item in request.items {
-        let result_item = print_single_item(item);
-        match result_item.status.as_str() {
-            "succeeded" => succeeded += 1,
-            "skipped" => skipped += 1,
-            _ => failed += 1,
-        }
-        results.push(result_item);
-    }
-
-    PrintBatchResult {
-        succeeded,
-        failed,
-        skipped,
-        results,
-    }
-}
-
-fn print_single_item(item: PrintQueueItemPayload) -> PrintBatchResultItem {
+pub(crate) fn print_single_item(item: PrintQueueItemPayload) -> PrintBatchResultItem {
     let path = Path::new(&item.path);
     if !path.exists() {
         return failed_item(item, "文件不存在");

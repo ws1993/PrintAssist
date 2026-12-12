@@ -1,5 +1,6 @@
 pub mod office;
 pub mod page_range;
+pub mod pdf_load;
 pub mod pdf_pages;
 pub mod preview;
 
