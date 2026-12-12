@@ -249,6 +249,43 @@ describe('queueReducer', () => {
     expect(state.isPaused).toBe(false);
   });
 
+  it('invalidates cached pageCount when Excel layout options change', () => {
+    let state = queueReducer(createEmptyQueueState(), {
+      type: 'append_files',
+      paths: ['C:\\\\docs\\\\budget.xlsx', 'C:\\\\docs\\\\report.pdf'],
+    });
+    const [excelId, pdfId] = state.items.map((item) => item.id);
+    state = queueReducer(state, { type: 'set_item_page_count', id: excelId, pageCount: 6 });
+    state = queueReducer(state, { type: 'set_item_page_count', id: pdfId, pageCount: 10 });
+
+    // Changing Excel scale mode clears stale pageCount for Excel only.
+    state = queueReducer(state, {
+      type: 'update_override',
+      id: excelId,
+      override: { excelScaleMode: 'fitAllColumns' },
+    });
+    expect(state.items[0].pageCount).toBeNull();
+    expect(state.items[1].pageCount).toBe(10);
+
+    // Restoring pageCount then changing non-layout settings keeps pageCount intact.
+    state = queueReducer(state, { type: 'set_item_page_count', id: excelId, pageCount: 2 });
+    state = queueReducer(state, {
+      type: 'batch_update_override',
+      ids: [excelId, pdfId],
+      overridePatch: { pageScaleMode: 'actual' },
+    });
+    expect(state.items[0].pageCount).toBe(2);
+    expect(state.items[1].pageCount).toBe(10);
+
+    // Batch updating Excel orientation invalidates Excel pageCount again.
+    state = queueReducer(state, {
+      type: 'batch_update_override',
+      ids: [excelId],
+      overridePatch: { excelOrientation: 'landscape' },
+    });
+    expect(state.items[0].pageCount).toBeNull();
+  });
+
 });
 
 

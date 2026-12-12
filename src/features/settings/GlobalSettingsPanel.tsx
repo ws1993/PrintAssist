@@ -4,9 +4,16 @@ import { Input } from 'antd';
 import type { PaperSourceLabelMap } from '../../domain/paperSourceLabels';
 import { MAX_PAPER_SOURCE_LABEL_LENGTH } from '../../domain/paperSourceLabels';
 import type { SystemPrinter } from '../../shared/contracts/printer';
-import type { ColorMode, FlipMode, PrintSettings, SidesMode } from '../../domain/printSettings';
+import type {
+  ColorMode,
+  FlipMode,
+  PageScaleMode,
+  PrintSettings,
+  SidesMode,
+} from '../../domain/printSettings';
 import {
   buildPaperSourceChoices,
+  describePageScaleMode,
   describePaperSource,
   evaluateSettingAvailability,
   resolvePaperSourceAvailability,
@@ -341,6 +348,42 @@ export function GlobalSettingsPanel({
                   }
                 />
               </div>
+            )}
+          </div>
+
+          {/* 页面缩放 */}
+          <div className="setting-item">
+            <div className="setting-label-row">
+              <span>页面缩放</span>
+              <span className="setting-sub-hint">
+                {describePageScaleMode(settings.pageScaleMode)}
+              </span>
+            </div>
+            <div className="setting-segmented three-cols">
+              {(
+                [
+                  { value: 'fit', label: '适合页面', title: '自动缩放到可打印区域，防止裁切（默认）' },
+                  { value: 'actual', label: '实际大小', title: '按文档原尺寸 1:1 输出（仅 PDF / Office）' },
+                  { value: 'shrink', label: '仅缩小', title: '原尺寸优先，仅超幅页面等比缩小（仅 PDF / Office）' },
+                ] as const
+              ).map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  title={option.title}
+                  className={`seg-btn ${settings.pageScaleMode === option.value ? 'active' : ''}`}
+                  onClick={() =>
+                    onChange({ ...settings, pageScaleMode: option.value as PageScaleMode })
+                  }
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            {settings.pageScaleMode !== 'fit' && (
+              <span className="field-hint">
+                对 PDF / Office 生效，图片默认按适合页面输出
+              </span>
             )}
           </div>
 

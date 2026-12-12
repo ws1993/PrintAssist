@@ -24,13 +24,20 @@ function itemKindLabel(item: QueueItem): string {
  */
 export function QuickPreviewModal({ item, onClose }: QuickPreviewModalProps) {
   const open = item !== null;
-  const { state, prepared, retry } = usePreparedPreview({ enabled: open, item });
+  const excelScaleMode = item?.kind === 'excel' ? item.override.excelScaleMode : undefined;
+  const excelOrientation = item?.kind === 'excel' ? item.override.excelOrientation : undefined;
+  const { state, prepared, retry } = usePreparedPreview({
+    enabled: open,
+    item,
+    excelScaleMode,
+    excelOrientation,
+  });
   const [pageNumber, setPageNumber] = useState(1);
 
-  // 换文件或重新打开都回到第 1 页。
+  // 换文件、重开或 Excel 排版变化都回到第 1 页。
   useEffect(() => {
     setPageNumber(1);
-  }, [item?.id]);
+  }, [item?.id, excelScaleMode, excelOrientation]);
 
   if (!item) return null;
 

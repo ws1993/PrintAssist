@@ -6,6 +6,9 @@ import { parsePageRangeExpression, type PageRangeInput } from './pageRange';
 export type ColorMode = 'color' | 'monochrome';
 export type SidesMode = 'simplex' | 'duplex';
 export type FlipMode = 'longEdge' | 'shortEdge';
+export type PageScaleMode = 'fit' | 'actual' | 'shrink';
+export type ExcelScaleMode = 'original' | 'fitSheet' | 'fitAllColumns' | 'fitAllRows';
+export type ExcelOrientation = 'original' | 'landscape' | 'portrait';
 
 export interface PrintSettings {
   printerName: string;
@@ -16,6 +19,8 @@ export interface PrintSettings {
   pageRange: PageRangeInput;
   /** 选中的纸盒编号；null 表示不干预，沿用驱动默认 */
   paperSource: number | null;
+  /** 纸张缩放模式（默认 fit 适合页面） */
+  pageScaleMode: PageScaleMode;
 }
 
 export interface FileSettingsOverride {
@@ -26,6 +31,11 @@ export interface FileSettingsOverride {
   pageRange?: PageRangeInput;
   /** null 表示显式改回「随打印机默认」 */
   paperSource?: number | null;
+  pageScaleMode?: PageScaleMode;
+  /** Excel 源文档级缩放（仅 excel 类型生效） */
+  excelScaleMode?: ExcelScaleMode;
+  /** Excel 源文档级方向（仅 excel 类型生效） */
+  excelOrientation?: ExcelOrientation;
 }
 
 export function createDefaultGlobalSettings(printerName = ''): PrintSettings {
@@ -40,6 +50,7 @@ export function createDefaultGlobalSettings(printerName = ''): PrintSettings {
       expression: '',
     },
     paperSource: null,
+    pageScaleMode: 'fit',
   };
 }
 
@@ -49,6 +60,7 @@ export const GLOBAL_SETTINGS_STORAGE_KEY = 'printSettings';
 const COLOR_MODES: readonly ColorMode[] = ['color', 'monochrome'];
 const SIDES_MODES: readonly SidesMode[] = ['simplex', 'duplex'];
 const FLIP_MODES: readonly FlipMode[] = ['longEdge', 'shortEdge'];
+const PAGE_SCALE_MODES: readonly PageScaleMode[] = ['fit', 'actual', 'shrink'];
 const MIN_COPIES = 1;
 const MAX_COPIES = 999;
 
@@ -109,6 +121,9 @@ export function parseStoredGlobalSettings(
           : fallback.pageRange.expression,
     },
     paperSource: parsePaperSource(record.paperSource, fallback.paperSource),
+    pageScaleMode: PAGE_SCALE_MODES.includes(record.pageScaleMode as PageScaleMode)
+      ? (record.pageScaleMode as PageScaleMode)
+      : fallback.pageScaleMode,
   };
 }
 
@@ -127,6 +142,7 @@ export function mergePrintSettings(
       fileOverride.paperSource !== undefined
         ? fileOverride.paperSource
         : globalSettings.paperSource,
+    pageScaleMode: fileOverride.pageScaleMode ?? globalSettings.pageScaleMode,
   };
 }
 
@@ -469,5 +485,71 @@ export function describePaperSource(
   return match
     ? formatPaperSourceName(match.name, labels[String(code)])
     : `纸盒已失效（${code}）`;
+}
+
+export interface PageScaleAvailability {
+  enabled: boolean;
+  reason?: string;
+}
+
+/**
+ * 页面缩放模式可用性：
+ * - PDF 与 Office 文档走 PDF 物理尺寸渲染链路，可精确执行 1:1 实际大小 / 仅缩小；
+ * - 图片缺少可靠的物理打印 DPI，统一按「适合页面」输出；
+ * - 文本/未知类型由系统关联程序打印，应用无法控制缩放。
+ */
+export function resolvePageScaleAvailability(kind?: string): PageScaleAvailability {
+  if (kind === 'image') {
+    return {
+      enabled: false,
+      reason: '图片默认按适合页面最大化输出，不支持实际大小缩放',
+    };
+  }
+  if (kind === 'text' || kind === 'unknown') {
+    return {
+      enabled: false,
+      reason: '文本文件由系统关联程序打印，无法控制页面缩放',
+    };
+  }
+  return { enabled: true };
+}
+
+export function supportsExcelPageOptions(kind?: string): boolean {
+  return kind === 'excel';
+}
+
+export function describePageScaleMode(mode: PageScaleMode): string {
+  switch (mode) {
+    case 'actual':
+      return '实际大小';
+    case 'shrink':
+      return '仅缩小超幅';
+    default:
+      return '适合页面';
+  }
+}
+
+export function describeExcelScaleMode(mode?: ExcelScaleMode): string {
+  switch (mode) {
+    case 'fitSheet':
+      return '整表一页';
+    case 'fitAllColumns':
+      return '所有列为一页';
+    case 'fitAllRows':
+      return '所有行为一页';
+    default:
+      return '保持原样';
+  }
+}
+
+export function describeExcelOrientation(orientation?: ExcelOrientation): string {
+  switch (orientation) {
+    case 'landscape':
+      return '横向';
+    case 'portrait':
+      return '纵向';
+    default:
+      return '保持原样';
+  }
 }
 

@@ -1,3 +1,4 @@
+import type { ExcelOrientation, ExcelScaleMode } from '../domain/printSettings';
 import type { SystemPrinter } from '../shared/contracts/printer';
 import type { PrintBatchRequest, PrintBatchResult } from '../shared/contracts/printJob';
 
@@ -180,16 +181,28 @@ export interface RenderedDocumentPreviewPage {
   pngBase64: string;
 }
 
+export interface ExcelPreviewOptionsPayload {
+  scaleMode: ExcelScaleMode;
+  orientation: ExcelOrientation;
+}
+
 /**
  * Prepare a PDF-backed preview. Office files are converted on demand and unchanged
  * conversions may be reused from the native process cache. Temporary files stay in
  * the OS temp directory; closing the UI cancels further requests, not the print job.
  */
-export async function prepareDocumentPreview(path: string): Promise<PreparedDocumentPreview> {
+export async function prepareDocumentPreview(
+  path: string,
+  excelOptions?: ExcelPreviewOptionsPayload,
+): Promise<PreparedDocumentPreview> {
   if (!isTauriRuntime()) {
     throw new Error('逐页预览需要在桌面应用中运行');
   }
-  return invokeCommand<PreparedDocumentPreview>('prepare_document_preview', { path });
+  const args: Record<string, unknown> = { path };
+  if (excelOptions) {
+    args.excelOptions = excelOptions;
+  }
+  return invokeCommand<PreparedDocumentPreview>('prepare_document_preview', args);
 }
 
 /**

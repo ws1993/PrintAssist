@@ -43,8 +43,10 @@ import {
   mergePrintSettings,
   parseStoredGlobalSettings,
   resolveDuplexAvailability,
+  resolvePageScaleAvailability,
   resolvePaperSourceAvailability,
   sanitizeSettingsForPrinter,
+  supportsExcelPageOptions,
   type FileSettingsOverride,
   type PrintSettings,
 } from './domain/printSettings';
@@ -397,6 +399,13 @@ export function App() {
       kind: item.kind,
     });
     const effectivePaperSource = paperSourceAvailability.enabled ? resolved.paperSource : null;
+    const pageScaleAvailability = resolvePageScaleAvailability(item.kind);
+    const effectivePageScaleMode = pageScaleAvailability.enabled ? resolved.pageScaleMode : 'fit';
+    const isExcel = supportsExcelPageOptions(item.kind);
+    const effectiveExcelScaleMode = isExcel ? (override.excelScaleMode ?? 'original') : 'original';
+    const effectiveExcelOrientation = isExcel
+      ? (override.excelOrientation ?? 'original')
+      : 'original';
     if (resolved.pageRange.mode === 'custom') {
       const parseResult = parsePageRangeExpression(
         resolved.pageRange.expression,
@@ -421,6 +430,9 @@ export function App() {
         pageRangeMode: resolved.pageRange.mode,
         pageRangeExpression: resolved.pageRange.expression,
         paperSource: effectivePaperSource,
+        pageScaleMode: effectivePageScaleMode,
+        excelScaleMode: effectiveExcelScaleMode,
+        excelOrientation: effectiveExcelOrientation,
       },
     };
   };
@@ -488,7 +500,14 @@ export function App() {
           continue;
         }
         if (!pageCount || pageCount < 1) {
-          pageCount = (await prepareDocumentPreview(item.path)).pageCount;
+          const excelOptions =
+            item.kind === 'excel'
+              ? {
+                  scaleMode: item.override.excelScaleMode ?? 'original',
+                  orientation: item.override.excelOrientation ?? 'original',
+                }
+              : undefined;
+          pageCount = (await prepareDocumentPreview(item.path, excelOptions)).pageCount;
         }
         pageCounts.set(item.id, pageCount);
       }
@@ -912,9 +931,16 @@ export function App() {
         printer={selectedPrinter}
         paperSourceLabels={currentPaperSourceLabels}
         onClose={() => setSettingsItemId(null)}
-        onSave={(override) => {
+        onSave={(override, resolvedPageCount) => {
           if (!settingsItem) return;
           dispatch({ type: 'update_override', id: settingsItem.id, override });
+          if (typeof resolvedPageCount === 'number' && resolvedPageCount > 0) {
+            dispatch({
+              type: 'set_item_page_count',
+              id: settingsItem.id,
+              pageCount: resolvedPageCount,
+            });
+          }
           message.success('已保存单文件设置');
         }}
         onPrint={(override) => {

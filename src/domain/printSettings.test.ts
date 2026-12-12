@@ -7,9 +7,11 @@ import {
   GLOBAL_SETTINGS_STORAGE_KEY,
   mergePrintSettings,
   parseStoredGlobalSettings,
+  resolvePageScaleAvailability,
   resolvePaperSourceAvailability,
   resolvePaperSourceChoiceCode,
   sanitizeSettingsForPrinter,
+  supportsExcelPageOptions,
   type PrintSettings,
 } from './printSettings';
 import type { SystemPrinter } from '../shared/contracts/printer';
@@ -74,6 +76,7 @@ describe('parseStoredGlobalSettings', () => {
       copies: 3,
       pageRange: { mode: 'custom', expression: '1,3,5-8' },
       paperSource: 258,
+      pageScaleMode: 'actual',
     };
 
     expect(parseStoredGlobalSettings(JSON.stringify(saved), fallback)).toEqual(saved);
@@ -249,5 +252,55 @@ describe('纸盒', () => {
   it('驱动未上报纸盒时没有可选项', () => {
     expect(buildPaperSourceChoices({ ...printerFixture, paperSources: [] })).toEqual([]);
     expect(buildPaperSourceChoices(undefined)).toEqual([]);
+  });
+});
+
+describe('页面缩放与 Excel 排版', () => {
+  it('默认页面缩放模式为适合页面（fit）', () => {
+    expect(createDefaultGlobalSettings().pageScaleMode).toBe('fit');
+  });
+
+  it('旧版持久化缺少 pageScaleMode 或非法值时回退到 fit', () => {
+    expect(
+      parseStoredGlobalSettings(JSON.stringify({ colorMode: 'color' }), fallback).pageScaleMode,
+    ).toBe('fit');
+    expect(
+      parseStoredGlobalSettings(JSON.stringify({ pageScaleMode: 'stretch' }), fallback)
+        .pageScaleMode,
+    ).toBe('fit');
+    expect(
+      parseStoredGlobalSettings(JSON.stringify({ pageScaleMode: 'actual' }), fallback)
+        .pageScaleMode,
+    ).toBe('actual');
+    expect(
+      parseStoredGlobalSettings(JSON.stringify({ pageScaleMode: 'shrink' }), fallback)
+        .pageScaleMode,
+    ).toBe('shrink');
+  });
+
+  it('单文件 pageScaleMode 覆盖优先于公共设置', () => {
+    const globalSettings: PrintSettings = { ...fallback, pageScaleMode: 'fit' };
+    expect(mergePrintSettings(globalSettings, { pageScaleMode: 'actual' }).pageScaleMode).toBe(
+      'actual',
+    );
+    expect(mergePrintSettings(globalSettings, {}).pageScaleMode).toBe('fit');
+  });
+
+  it('图片与文本禁用页面缩放，PDF 与 Office 可用', () => {
+    for (const kind of ['pdf', 'word', 'excel', 'powerpoint']) {
+      expect(resolvePageScaleAvailability(kind).enabled).toBe(true);
+    }
+    for (const kind of ['image', 'text', 'unknown']) {
+      const availability = resolvePageScaleAvailability(kind);
+      expect(availability.enabled).toBe(false);
+      expect(availability.reason).toBeTruthy();
+    }
+  });
+
+  it('仅 Excel 支持源文档级排版选项', () => {
+    expect(supportsExcelPageOptions('excel')).toBe(true);
+    for (const kind of ['pdf', 'word', 'powerpoint', 'image', 'text']) {
+      expect(supportsExcelPageOptions(kind)).toBe(false);
+    }
   });
 });

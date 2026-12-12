@@ -44,14 +44,22 @@ import { Button, Tooltip, message } from 'antd';
 import {
   calculateBatchMetrics,
   buildPaperSourceChoices,
+  describeExcelOrientation,
+  describeExcelScaleMode,
+  describePageScaleMode,
   describePaperSource,
   effectiveSidesMode,
   hasFileOverride,
   mergePrintSettings,
   resolveDuplexAvailability,
+  resolvePageScaleAvailability,
   resolvePaperSourceAvailability,
   supportsDuplexForKind,
+  supportsExcelPageOptions,
+  type ExcelOrientation,
+  type ExcelScaleMode,
   type FileSettingsOverride,
+  type PageScaleMode,
   type PrintSettings,
 } from '../../domain/printSettings';
 import type { SystemPrinter } from '../../shared/contracts/printer';
@@ -247,6 +255,16 @@ export function PrintQueue({
       targetIds.filter((id) => {
         const item = items.find((candidate) => candidate.id === id);
         return supportsDuplexForKind(item?.kind);
+      }),
+    [targetIds, items],
+  );
+
+  // 批量 Excel 排版仅作用于勾选的 Excel 文件
+  const excelTargetIds = useMemo(
+    () =>
+      targetIds.filter((id) => {
+        const item = items.find((candidate) => candidate.id === id);
+        return supportsExcelPageOptions(item?.kind);
       }),
     [targetIds, items],
   );
@@ -617,6 +635,102 @@ export function PrintQueue({
                   </div>
                 )}
 
+                {/* 页面缩放 */}
+                <div className="batch-pop-section">
+                  <div className="batch-pop-label">页面缩放（仅 PDF / Office）</div>
+                  <div className="batch-pop-btns">
+                    {(
+                      [
+                        { mode: 'fit', label: '📐 适合页面' },
+                        { mode: 'actual', label: '📏 实际大小' },
+                        { mode: 'shrink', label: '↘ 仅缩小' },
+                      ] as const
+                    ).map((option) => (
+                      <button
+                        key={option.mode}
+                        type="button"
+                        className="btn-batch-pop"
+                        onClick={() => {
+                          const applicableIds = targetIds.filter((id) => {
+                            const target = items.find((entry) => entry.id === id);
+                            return target
+                              ? resolvePageScaleAvailability(target.kind).enabled
+                              : false;
+                          });
+                          if (applicableIds.length === 0) {
+                            message.warning('所选文件均不支持自定义页面缩放');
+                            return;
+                          }
+                          if (applicableIds.length < targetIds.length) {
+                            message.warning(
+                              `${targetIds.length - applicableIds.length} 个图片/文本文件不支持页面缩放，已跳过`,
+                            );
+                          }
+                          onBatchUpdateOverride(applicableIds, {
+                            pageScaleMode: option.mode as PageScaleMode,
+                          });
+                        }}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Excel 表格排版（仅勾选项含 Excel 时展示） */}
+                {excelTargetIds.length > 0 && (
+                  <div className="batch-pop-section">
+                    <div className="batch-pop-label">
+                      Excel 页面排版（作用于 {excelTargetIds.length} 个表格）
+                    </div>
+                    <div className="batch-pop-btns">
+                      {(
+                        [
+                          { mode: 'original', label: '原缩放' },
+                          { mode: 'fitAllColumns', label: '所有列一页' },
+                          { mode: 'fitSheet', label: '整表一页' },
+                          { mode: 'fitAllRows', label: '所有行一页' },
+                        ] as const
+                      ).map((option) => (
+                        <button
+                          key={option.mode}
+                          type="button"
+                          className="btn-batch-pop"
+                          onClick={() => {
+                            onBatchUpdateOverride(excelTargetIds, {
+                              excelScaleMode: option.mode as ExcelScaleMode,
+                            });
+                          }}
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="batch-pop-btns">
+                      {(
+                        [
+                          { orientation: 'original', label: '原方向' },
+                          { orientation: 'landscape', label: '横向' },
+                          { orientation: 'portrait', label: '纵向' },
+                        ] as const
+                      ).map((option) => (
+                        <button
+                          key={option.orientation}
+                          type="button"
+                          className="btn-batch-pop"
+                          onClick={() => {
+                            onBatchUpdateOverride(excelTargetIds, {
+                              excelOrientation: option.orientation as ExcelOrientation,
+                            });
+                          }}
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {/* 批量份数设置 */}
                 <div className="batch-pop-section">
                   <div className="batch-pop-label">打印份数</div>
@@ -869,6 +983,28 @@ export function PrintQueue({
                 const effectivePaperSource = itemPaperSourceAvailability.enabled
                   ? resolved.paperSource
                   : null;
+                const itemPageScaleAvailability = resolvePageScaleAvailability(item.kind);
+                const isPageScaleOverridden =
+                  item.override.pageScaleMode !== undefined && itemPageScaleAvailability.enabled;
+                const showPageScaleChip =
+                  itemPageScaleAvailability.enabled &&
+                  (isPageScaleOverridden || resolved.pageScaleMode !== 'fit');
+                const isExcelItem = supportsExcelPageOptions(item.kind);
+                const hasExcelScale =
+                  isExcelItem &&
+                  item.override.excelScaleMode !== undefined &&
+                  item.override.excelScaleMode !== 'original';
+                const hasExcelOrientation =
+                  isExcelItem &&
+                  item.override.excelOrientation !== undefined &&
+                  item.override.excelOrientation !== 'original';
+                const excelSummaryParts: string[] = [];
+                if (hasExcelScale) {
+                  excelSummaryParts.push(describeExcelScaleMode(item.override.excelScaleMode));
+                }
+                if (hasExcelOrientation) {
+                  excelSummaryParts.push(describeExcelOrientation(item.override.excelOrientation));
+                }
                 const kindInfo = getKindInfo(item.kind);
                 const previewBlockedReason = previewUnsupportedReason(item.kind);
                 const itemDuplex = resolveDuplexAvailability({
@@ -1018,6 +1154,24 @@ export function PrintQueue({
                             📥 {describePaperSource(printer, effectivePaperSource, paperSourceLabels)}
                           </span>
                         )}
+                        {showPageScaleChip && (
+                          <span
+                            className={`quick-chip ${isPageScaleOverridden ? 'active-override' : ''}`}
+                            onClick={() => onOpenSettings(item.id)}
+                            title="点击在抽屉中调整页面缩放"
+                          >
+                            📐 {describePageScaleMode(resolved.pageScaleMode)}
+                          </span>
+                        )}
+                        {excelSummaryParts.length > 0 && (
+                          <span
+                            className="quick-chip active-override"
+                            onClick={() => onOpenSettings(item.id)}
+                            title="点击在抽屉中调整 Excel 页面排版"
+                          >
+                            📊 {excelSummaryParts.join(' · ')}
+                          </span>
+                        )}
                         <span
                           className={`quick-chip ${isRangeOverridden ? 'active-override' : ''}`}
                           onClick={() => onOpenSettings(item.id)}
@@ -1031,7 +1185,10 @@ export function PrintQueue({
                         isSidesOverridden ||
                         isRangeOverridden ||
                         isCopiesOverridden ||
-                        (isPaperSourceOverridden && itemPaperSourceAvailability.enabled)
+                        (isPaperSourceOverridden && itemPaperSourceAvailability.enabled) ||
+                        isPageScaleOverridden ||
+                        hasExcelScale ||
+                        hasExcelOrientation
                           ? '⚡ 含有独立覆盖'
                           : '· 继承公共设置'}
                       </span>

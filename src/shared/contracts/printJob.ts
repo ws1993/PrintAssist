@@ -1,4 +1,11 @@
-import type { ColorMode, FlipMode, SidesMode } from '../../domain/printSettings';
+import type {
+  ColorMode,
+  ExcelOrientation,
+  ExcelScaleMode,
+  FlipMode,
+  PageScaleMode,
+  SidesMode,
+} from '../../domain/printSettings';
 
 export interface ResolvedPrintSettingsPayload {
   printerName: string;
@@ -10,6 +17,12 @@ export interface ResolvedPrintSettingsPayload {
   pageRangeExpression: string;
   /** 纸盒编号；null 表示不干预，沿用驱动默认 */
   paperSource: number | null;
+  /** 纸张缩放模式（fit / actual / shrink） */
+  pageScaleMode: PageScaleMode;
+  /** Excel 源文档缩放（original / fitSheet / fitAllColumns / fitAllRows） */
+  excelScaleMode: ExcelScaleMode;
+  /** Excel 源文档方向（original / landscape / portrait） */
+  excelOrientation: ExcelOrientation;
 }
 
 export interface PrintQueueItemPayload {

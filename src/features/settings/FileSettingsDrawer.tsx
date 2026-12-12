@@ -19,7 +19,9 @@ import {
   BookOpen,
   Check,
   CheckCheck,
+  FileSpreadsheet,
   FileText,
+  Maximize2,
   Printer,
   RotateCw,
 } from 'lucide-react';
@@ -30,8 +32,11 @@ import { formatPageNumbersToRanges, invertPageSelection } from '../../domain/pag
 import { parsePageRangeExpression } from '../../domain/pageRange';
 import type {
   ColorMode,
+  ExcelOrientation,
+  ExcelScaleMode,
   FileSettingsOverride,
   FlipMode,
+  PageScaleMode,
   PrintSettings,
   SidesMode,
 } from '../../domain/printSettings';
@@ -39,8 +44,10 @@ import {
   buildPaperSourceChoices,
   mergePrintSettings,
   resolveDuplexAvailability,
+  resolvePageScaleAvailability,
   resolvePaperSourceAvailability,
   resolvePaperSourceChoiceCode,
+  supportsExcelPageOptions,
 } from '../../domain/printSettings';
 import type { SystemPrinter } from '../../shared/contracts/printer';
 import type { PaperSourceLabelMap } from '../../domain/paperSourceLabels';
@@ -60,7 +67,7 @@ export interface FileSettingsDrawerProps {
   /** 用户自填的纸盒纸型标注，按打印机隔离。 */
   paperSourceLabels?: PaperSourceLabelMap;
   onClose: () => void;
-  onSave: (override: FileSettingsOverride) => void;
+  onSave: (override: FileSettingsOverride, resolvedPageCount?: number) => void;
   onPrint?: (override: FileSettingsOverride) => void;
 }
 
@@ -85,16 +92,36 @@ export function FileSettingsDrawer({
   const [flipMode, setFlipMode] = useState<FlipMode>('longEdge');
   const [useCustomPaperSource, setUseCustomPaperSource] = useState(false);
   const [paperSource, setPaperSource] = useState<number | null>(null);
+  const [useCustomPageScale, setUseCustomPageScale] = useState(false);
+  const [pageScaleMode, setPageScaleMode] = useState<PageScaleMode>('fit');
+  const [excelScaleMode, setExcelScaleMode] = useState<ExcelScaleMode>('original');
+  const [excelOrientation, setExcelOrientation] = useState<ExcelOrientation>('original');
   const [copies, setCopies] = useState(1);
   const [pageExpression, setPageExpression] = useState('');
   const [rangeQuickMode, setRangeQuickMode] = useState<'all' | 'odd' | 'even' | 'custom'>('all');
   const [previewPage, setPreviewPage] = useState<number | null>(null);
+
+  const isExcel = supportsExcelPageOptions(item?.kind);
+  const pageScaleAvailability = resolvePageScaleAvailability(item?.kind);
+
   const {
     state: previewState,
     prepared: preparedPreview,
     retry: retryPreview,
-  } = usePreparedPreview({ enabled: open, item });
-  const itemPageCount = item?.pageCount && item.pageCount > 0 ? item.pageCount : null;
+  } = usePreparedPreview({
+    enabled: open,
+    item,
+    excelScaleMode: isExcel ? excelScaleMode : undefined,
+    excelOrientation: isExcel ? excelOrientation : undefined,
+  });
+
+  // Excel 排版变更后旧页数已失效，必须等新预览返回后再认定总页数。
+  const excelLayoutMatchesItem =
+    !isExcel ||
+    ((item?.override.excelScaleMode ?? 'original') === excelScaleMode &&
+      (item?.override.excelOrientation ?? 'original') === excelOrientation);
+  const itemPageCount =
+    excelLayoutMatchesItem && item?.pageCount && item.pageCount > 0 ? item.pageCount : null;
   const isPageCountKnown = preparedPreview !== null || itemPageCount !== null;
   const actualPages = preparedPreview?.pageCount ?? itemPageCount ?? 1;
 
@@ -145,6 +172,12 @@ export function FileSettingsDrawer({
         ? resolvePaperSourceChoiceCode(printer, merged.paperSource)
         : null,
     );
+    setUseCustomPageScale(
+      item.override.pageScaleMode !== undefined && pageScaleAvailability.enabled,
+    );
+    setPageScaleMode(pageScaleAvailability.enabled ? merged.pageScaleMode : 'fit');
+    setExcelScaleMode(isExcel ? (item.override.excelScaleMode ?? 'original') : 'original');
+    setExcelOrientation(isExcel ? (item.override.excelOrientation ?? 'original') : 'original');
     setCopies(merged.copies);
 
     const hasCustomRange = item.override.pageRange?.mode === 'custom';
@@ -169,10 +202,10 @@ export function FileSettingsDrawer({
     setPageExpression(actualPages > 1 ? `1-${actualPages}` : '1');
   }, [actualPages, isPageCountKnown, item, open, useCustomPages]);
 
-  // 打开新文件时回到第 1 页；准备流程由 usePreparedPreview 统一承担。
+  // 打开新文件或调整 Excel 排版时关闭放大弹窗，避免停留在旧页码。
   useEffect(() => {
     setPreviewPage(null);
-  }, [item?.id]);
+  }, [item?.id, excelScaleMode, excelOrientation]);
 
   const selectionState = useMemo(() => {
     if (!useCustomPages) {
@@ -275,6 +308,17 @@ export function FileSettingsDrawer({
     if (useCustomPaperSource && paperSourceAvailability.enabled) {
       nextOverride.paperSource = paperSource;
     }
+    if (useCustomPageScale && pageScaleAvailability.enabled) {
+      nextOverride.pageScaleMode = pageScaleMode;
+    }
+    if (isExcel) {
+      if (excelScaleMode !== 'original') {
+        nextOverride.excelScaleMode = excelScaleMode;
+      }
+      if (excelOrientation !== 'original') {
+        nextOverride.excelOrientation = excelOrientation;
+      }
+    }
     if (useCustomPages) {
       const parseResult = parsePageRangeExpression(
         pageExpression,
@@ -301,7 +345,7 @@ export function FileSettingsDrawer({
         `${paperSourceAvailability.reason ?? '该文件类型不支持纸张来源'}；原有纸张来源设置已清除`,
       );
     }
-    onSave(nextOverride);
+    onSave(nextOverride, preparedPreview?.pageCount);
     onClose();
   };
 
@@ -371,6 +415,53 @@ export function FileSettingsDrawer({
         <Typography.Paragraph type="secondary" className="drawer-help-text">
           开启开关可单独覆盖公共参数，未开启项将自动继承公共默认值。
         </Typography.Paragraph>
+
+        {isExcel && (
+          <div className="drawer-section-box">
+            <div className="drawer-field-head">
+              <div className="field-title-group">
+                <FileSpreadsheet size={15} />
+                <Typography.Text strong>Excel 页面排版</Typography.Text>
+              </div>
+              <Tag color="green" style={{ marginInlineEnd: 0 }}>
+                仅影响打印与预览，不改原文件
+              </Tag>
+            </div>
+
+            <div className="drawer-sub-row">
+              <span className="drawer-sub-label">表格缩放</span>
+              <Segmented
+                size="small"
+                value={excelScaleMode}
+                onChange={(value) => setExcelScaleMode(value as ExcelScaleMode)}
+                options={[
+                  { label: '保持原样', value: 'original' },
+                  { label: '所有列为一页', value: 'fitAllColumns' },
+                  { label: '整表一页', value: 'fitSheet' },
+                  { label: '所有行为一页', value: 'fitAllRows' },
+                ]}
+              />
+            </div>
+
+            <div className="drawer-sub-row">
+              <span className="drawer-sub-label">纸张方向</span>
+              <Segmented
+                size="small"
+                value={excelOrientation}
+                onChange={(value) => setExcelOrientation(value as ExcelOrientation)}
+                options={[
+                  { label: '保持原样', value: 'original' },
+                  { label: '横向', value: 'landscape' },
+                  { label: '纵向', value: 'portrait' },
+                ]}
+              />
+            </div>
+
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              切换后下方页面预览与总页数会自动重新分页，避免宽表被拆到多页。
+            </Typography.Text>
+          </div>
+        )}
 
         <div className="drawer-section-box">
           <div className="drawer-field-head">
@@ -639,6 +730,38 @@ export function FileSettingsDrawer({
             />
           )}
         </div>
+
+        <div className="drawer-section-box">
+          <div className="drawer-field-head">
+            <div className="field-title-group">
+              <Maximize2 size={15} />
+              <Typography.Text strong>页面缩放</Typography.Text>
+            </div>
+            <Switch
+              checked={useCustomPageScale}
+              onChange={setUseCustomPageScale}
+              disabled={!pageScaleAvailability.enabled}
+            />
+          </div>
+          <Radio.Group
+            disabled={!useCustomPageScale || !pageScaleAvailability.enabled}
+            value={pageScaleMode}
+            onChange={(event) => setPageScaleMode(event.target.value as PageScaleMode)}
+          >
+            <Radio value="fit">适合页面（自动缩放到可打印区）</Radio>
+            <Radio value="actual">实际大小（100% 原尺寸）</Radio>
+            <Radio value="shrink">仅缩小超幅页</Radio>
+          </Radio.Group>
+          {!pageScaleAvailability.enabled && (
+            <Alert
+              type="info"
+              showIcon
+              style={{ marginTop: 4 }}
+              message={pageScaleAvailability.reason ?? '当前文件类型默认按适合页面输出'}
+            />
+          )}
+        </div>
+
         <div className="drawer-section-box">
           <div className="drawer-field-head">
             <div className="field-title-group">

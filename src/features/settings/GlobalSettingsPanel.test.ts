@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { GlobalSettingsPanel } from './GlobalSettingsPanel';
-import { createDefaultGlobalSettings } from '../../domain/printSettings';
+import { createDefaultGlobalSettings, type PrintSettings } from '../../domain/printSettings';
 import type { SystemPrinter } from '../../shared/contracts/printer';
 
 /** 驱动上报了「自动选择」的打印机（多数 Windows 驱动都会上报）。 */
@@ -24,14 +24,17 @@ const autoPrinter: SystemPrinter = {
 
 afterEach(cleanup);
 
-function renderPanel(settings = createDefaultGlobalSettings(autoPrinter.name)) {
+function renderPanel(
+  settings = createDefaultGlobalSettings(autoPrinter.name),
+  onChange: (next: PrintSettings) => void = () => {},
+) {
   render(
     createElement(GlobalSettingsPanel, {
       printers: [autoPrinter],
       settings,
       effectiveSettings: settings,
       loadingPrinters: false,
-      onChange: () => {},
+      onChange,
       paperSourceLabels: {},
       onPaperSourceLabelChange: () => {},
     }),
@@ -56,5 +59,28 @@ describe('纸张来源下拉', () => {
     expect(selected?.textContent).toBe('自动选择');
     // 「跟随打印机默认」不再是菜单外的隐藏值。
     expect(document.body.textContent).not.toContain('跟随打印机默认');
+  });
+});
+
+describe('页面缩放公共设置', () => {
+  it('默认选中适合页面，点击实际大小与仅缩小会更新 pageScaleMode', () => {
+    const onChange = vi.fn();
+    renderPanel(createDefaultGlobalSettings(autoPrinter.name), onChange);
+
+    const fitButton = screen.getByRole('button', { name: '适合页面' });
+    const actualButton = screen.getByRole('button', { name: '实际大小' });
+    const shrinkButton = screen.getByRole('button', { name: '仅缩小' });
+
+    expect(fitButton.className).toContain('active');
+
+    fireEvent.click(actualButton);
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pageScaleMode: 'actual' }),
+    );
+
+    fireEvent.click(shrinkButton);
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pageScaleMode: 'shrink' }),
+    );
   });
 });

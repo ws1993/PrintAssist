@@ -26,7 +26,7 @@ export type QueueAction =
   | {
       type: 'set_item_page_count';
       id: string;
-      pageCount: number;
+      pageCount: number | null;
       pageRangeSupported?: boolean | null;
     }
   | { type: 'apply_sort'; rule: QueueSortRule }
@@ -153,31 +153,44 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
     case 'update_override':
       return {
         ...state,
-        items: state.items.map((item) =>
-          item.id === action.id
-            ? {
-                ...item,
-                override: action.override,
-              }
-            : item,
-        ),
+        items: state.items.map((item) => {
+          if (item.id !== action.id) return item;
+          const excelLayoutChanged =
+            item.kind === 'excel' &&
+            ((item.override.excelScaleMode ?? 'original') !==
+              (action.override.excelScaleMode ?? 'original') ||
+              (item.override.excelOrientation ?? 'original') !==
+                (action.override.excelOrientation ?? 'original'));
+          return {
+            ...item,
+            override: action.override,
+            pageCount: excelLayoutChanged ? null : item.pageCount,
+          };
+        }),
       };
 
     case 'batch_update_override': {
       const targetSet = new Set(action.ids);
       return {
         ...state,
-        items: state.items.map((item) =>
-          targetSet.has(item.id)
-            ? {
-                ...item,
-                override: {
-                  ...item.override,
-                  ...action.overridePatch,
-                },
-              }
-            : item,
-        ),
+        items: state.items.map((item) => {
+          if (!targetSet.has(item.id)) return item;
+          const nextOverride = {
+            ...item.override,
+            ...action.overridePatch,
+          };
+          const excelLayoutChanged =
+            item.kind === 'excel' &&
+            ((item.override.excelScaleMode ?? 'original') !==
+              (nextOverride.excelScaleMode ?? 'original') ||
+              (item.override.excelOrientation ?? 'original') !==
+                (nextOverride.excelOrientation ?? 'original'));
+          return {
+            ...item,
+            override: nextOverride,
+            pageCount: excelLayoutChanged ? null : item.pageCount,
+          };
+        }),
       };
     }
 

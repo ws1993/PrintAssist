@@ -1714,6 +1714,20 @@ body {
   color: var(--text-main);
 }
 
+.drawer-sub-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.drawer-sub-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
 .page-mode-row {
   margin-top: 2px;
 }
