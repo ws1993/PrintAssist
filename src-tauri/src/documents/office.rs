@@ -5,10 +5,20 @@
 
 use std::path::{Path, PathBuf};
 
-use super::DocumentKind;
+use super::{DocumentKind, ExcelOrientation, ExcelPageOptions, ExcelScaleMode};
 
 /// Converts Office documents to a temporary PDF via installed desktop Office.
 pub fn convert_office_to_pdf(path: &Path, kind: DocumentKind) -> Result<PathBuf, String> {
+    convert_office_to_pdf_with_options(path, kind, ExcelPageOptions::default())
+}
+
+/// Converts Office documents to a temporary PDF, applying optional Excel page setup overrides
+/// in memory without saving changes back to the source workbook.
+pub fn convert_office_to_pdf_with_options(
+    path: &Path,
+    kind: DocumentKind,
+    excel_options: ExcelPageOptions,
+) -> Result<PathBuf, String> {
     if !path.exists() {
         return Err(format!("文件不存在：{}", path.display()));
     }
@@ -20,18 +30,22 @@ pub fn convert_office_to_pdf(path: &Path, kind: DocumentKind) -> Result<PathBuf,
 
     #[cfg(windows)]
     {
-        convert_office_to_pdf_windows(path, kind)
+        convert_office_to_pdf_windows(path, kind, excel_options)
     }
 
     #[cfg(not(windows))]
     {
-        let _ = (path, kind);
+        let _ = (path, kind, excel_options);
         Err("当前平台不支持 Office 转 PDF".to_string())
     }
 }
 
 #[cfg(windows)]
-fn convert_office_to_pdf_windows(path: &Path, kind: DocumentKind) -> Result<PathBuf, String> {
+fn convert_office_to_pdf_windows(
+    path: &Path,
+    kind: DocumentKind,
+    excel_options: ExcelPageOptions,
+) -> Result<PathBuf, String> {
     use super::office_com::{absolute_path_text, temporary_pdf_output_path, ComApartment};
 
     let _apartment = ComApartment::enter()?;
@@ -47,7 +61,7 @@ fn convert_office_to_pdf_windows(path: &Path, kind: DocumentKind) -> Result<Path
 
     let convert_result = match kind {
         DocumentKind::Word => convert_word_to_pdf(&absolute_input, &output_text),
-        DocumentKind::Excel => convert_excel_to_pdf(&absolute_input, &output_text),
+        DocumentKind::Excel => convert_excel_to_pdf(&absolute_input, &output_text, excel_options),
         DocumentKind::PowerPoint => convert_powerpoint_to_pdf(&absolute_input, &output_text),
         _ => Err("不是 Office 文档".to_string()),
     };
@@ -98,7 +112,111 @@ fn convert_word_to_pdf(absolute_input: &str, output_text: &str) -> Result<(), St
 }
 
 #[cfg(windows)]
-fn convert_excel_to_pdf(absolute_input: &str, output_text: &str) -> Result<(), String> {
+pub(crate) fn apply_excel_page_options(
+    application: &super::office_com::DispatchObject,
+    workbook: &super::office_com::DispatchObject,
+    options: ExcelPageOptions,
+) -> Result<(), String> {
+    if options.is_original() {
+        return Ok(());
+    }
+
+    // Batch PageSetup mutations without per-property printer driver RPC round-trips.
+    let _ = application.put_bool_property("PrintCommunication", false);
+
+    let apply_result = (|| {
+        // Use `Worksheets` (not `Sheets`) so standalone Chart sheets are excluded.
+        let worksheets = workbook.get_object_property("Worksheets")?;
+        let count = worksheets.get_i32_property("Count")?;
+
+        for index in 1..=count {
+            let sheet = worksheets.get_indexed_object_property("Item", index)?;
+            // xlSheetVisible = -1; skip hidden (0) and very hidden (2) worksheets.
+            let visible = sheet.get_i32_property("Visible").unwrap_or(-1);
+            if visible != -1 {
+                continue;
+            }
+
+            let page_setup = sheet.get_object_property("PageSetup").map_err(|error| {
+                format!("读取第 {index} 个工作表页面设置失败（工作表可能受保护）：{error}")
+            })?;
+
+            match options.orientation {
+                ExcelOrientation::Original => {}
+                ExcelOrientation::Portrait => {
+                    // xlPortrait = 1
+                    page_setup
+                        .put_i32_property("Orientation", 1)
+                        .map_err(|error| {
+                            format!("设置第 {index} 个工作表纵向失败（工作表可能受保护）：{error}")
+                        })?;
+                }
+                ExcelOrientation::Landscape => {
+                    // xlLandscape = 2
+                    page_setup
+                        .put_i32_property("Orientation", 2)
+                        .map_err(|error| {
+                            format!("设置第 {index} 个工作表横向失败（工作表可能受保护）：{error}")
+                        })?;
+                }
+            }
+
+            if options.scale_mode != ExcelScaleMode::Original {
+                // Must disable percentage Zoom before FitToPagesWide/Tall will take effect.
+                page_setup
+                    .put_bool_property("Zoom", false)
+                    .map_err(|error| {
+                        format!("设置第 {index} 个工作表缩放模式失败（工作表可能受保护）：{error}")
+                    })?;
+
+                match options.scale_mode {
+                    ExcelScaleMode::Original => {}
+                    ExcelScaleMode::FitSheet => {
+                        page_setup
+                            .put_i32_property("FitToPagesWide", 1)
+                            .map_err(|error| format!("设置第 {index} 个工作表页宽失败：{error}"))?;
+                        page_setup
+                            .put_i32_property("FitToPagesTall", 1)
+                            .map_err(|error| format!("设置第 {index} 个工作表页高失败：{error}"))?;
+                    }
+                    ExcelScaleMode::FitAllColumns => {
+                        // Excel COM requires boolean `false` (not integer 0) for automatic page count.
+                        page_setup
+                            .put_i32_property("FitToPagesWide", 1)
+                            .map_err(|error| format!("设置第 {index} 个工作表页宽失败：{error}"))?;
+                        page_setup
+                            .put_bool_property("FitToPagesTall", false)
+                            .map_err(|error| {
+                                format!("设置第 {index} 个工作表自动页高失败：{error}")
+                            })?;
+                    }
+                    ExcelScaleMode::FitAllRows => {
+                        page_setup
+                            .put_bool_property("FitToPagesWide", false)
+                            .map_err(|error| {
+                                format!("设置第 {index} 个工作表自动页宽失败：{error}")
+                            })?;
+                        page_setup
+                            .put_i32_property("FitToPagesTall", 1)
+                            .map_err(|error| format!("设置第 {index} 个工作表页高失败：{error}"))?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    })();
+
+    // Always restore PrintCommunication so Excel commits queued PageSetup properties.
+    let _ = application.put_bool_property("PrintCommunication", true);
+    apply_result
+}
+
+#[cfg(windows)]
+fn convert_excel_to_pdf(
+    absolute_input: &str,
+    output_text: &str,
+    excel_options: ExcelPageOptions,
+) -> Result<(), String> {
     use windows::core::VARIANT;
 
     use super::office_com::DispatchObject;
@@ -119,11 +237,14 @@ fn convert_excel_to_pdf(absolute_input: &str, output_text: &str) -> Result<(), S
         )?;
         let workbook = DispatchObject::from_variant(&workbook_variant)?;
 
-        // ExportAsFixedFormat(Type=xlTypePDF=0, Filename)
-        let export_result = workbook.call_unit(
-            "ExportAsFixedFormat",
-            vec![VARIANT::from(0_i32), VARIANT::from(output_text)],
-        );
+        let export_result = (|| {
+            apply_excel_page_options(&application, &workbook, excel_options)?;
+            // ExportAsFixedFormat(Type=xlTypePDF=0, Filename)
+            workbook.call_unit(
+                "ExportAsFixedFormat",
+                vec![VARIANT::from(0_i32), VARIANT::from(output_text)],
+            )
+        })();
 
         let _ = workbook.call_unit("Close", vec![VARIANT::from(false)]);
         export_result

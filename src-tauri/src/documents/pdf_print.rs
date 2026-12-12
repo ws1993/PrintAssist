@@ -33,13 +33,14 @@ const MAX_RENDER_DPI: u32 = 300;
 /// Hard max edge length to avoid multi-hundred-MB page buffers.
 const MAX_RENDER_EDGE_PX: u32 = 5000;
 
-/// Prints a PDF while preserving per-page orientation and maximizing coverage.
+/// Prints a PDF while preserving per-page orientation and honoring `scale_mode`.
 pub fn print_pdf_to_printer(
     file_path: &Path,
     printer_name: &str,
     copies: u32,
     sides: crate::documents::PrintSides,
     paper_source: Option<u16>,
+    scale_mode: crate::documents::PageScaleMode,
 ) -> Result<(), String> {
     if !file_path.exists() {
         return Err(format!("文件不存在：{}", file_path.display()));
@@ -54,7 +55,14 @@ pub fn print_pdf_to_printer(
     if pages.is_empty() {
         return Err("PDF 渲染后没有页面".to_string());
     }
-    print_decoded_pages(&pages, printer_name, copies, sides, paper_source)
+    print_decoded_pages(
+        &pages,
+        printer_name,
+        copies,
+        sides,
+        paper_source,
+        scale_mode,
+    )
 }
 
 /// Render each PDF page in-process to a print-quality BGRA bitmap.
@@ -122,12 +130,27 @@ fn render_single_page(
     let size: Size = page
         .Size()
         .map_err(|error| format!("读取页面尺寸失败：{error}"))?;
+    let physical_size_inches = if size.Width.is_finite()
+        && size.Height.is_finite()
+        && size.Width > 0.0
+        && size.Height > 0.0
+    {
+        Some((
+            f64::from(size.Width) / PDF_DIP_DPI,
+            f64::from(size.Height) / PDF_DIP_DPI,
+        ))
+    } else {
+        None
+    };
     let (destination_width, destination_height) =
         destination_pixels_for_page_size(size, target_dpi, MAX_RENDER_EDGE_PX, PDF_DIP_DPI);
 
     if let Some(context) = d2d_context {
         match context.render_page(page, destination_width, destination_height) {
-            Ok(decoded) => return Ok(decoded),
+            Ok(mut decoded) => {
+                decoded.physical_size_inches = physical_size_inches;
+                return Ok(decoded);
+            }
             Err(_d2d_error) => {
                 // Fall through to stream-based path.
             }
@@ -209,6 +232,7 @@ fn render_single_page(
         width,
         height,
         pixels,
+        physical_size_inches,
     })
 }
 
@@ -309,6 +333,7 @@ mod tests {
             1,
             crate::documents::PrintSides::Simplex,
             None,
+            crate::documents::PageScaleMode::Fit,
         );
         assert!(result.is_err());
     }
@@ -381,5 +406,10 @@ mod tests {
             page.width
         );
         assert_eq!(page.pixels.len(), (page.width * page.height * 4) as usize);
+        let (phys_w, phys_h) = page
+            .physical_size_inches
+            .expect("rendered PDF page should preserve physical inches");
+        assert!((phys_w - 11.0).abs() < 0.05, "phys_w={phys_w}");
+        assert!((phys_h - 8.5).abs() < 0.05, "phys_h={phys_h}");
     }
 }

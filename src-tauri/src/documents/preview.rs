@@ -1,6 +1,9 @@
 //! Low-resolution document previews, isolated from the high-quality print path.
 
-use super::{detect_document_kind, office::convert_office_to_pdf, DocumentKind};
+use super::{
+    detect_document_kind, office::convert_office_to_pdf_with_options, DocumentKind,
+    ExcelPageOptions,
+};
 use serde::Serialize;
 use std::{
     collections::{hash_map::DefaultHasher, HashMap},
@@ -37,6 +40,7 @@ struct SourceFingerprint {
     path: PathBuf,
     size: u64,
     modified: SystemTime,
+    excel_options: ExcelPageOptions,
 }
 
 struct CachedOfficePreview {
@@ -44,21 +48,31 @@ struct CachedOfficePreview {
     prepared: PreparedDocumentPreview,
 }
 
-static OFFICE_PREVIEW_CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedOfficePreview>>> =
-    OnceLock::new();
+static OFFICE_PREVIEW_CACHE: OnceLock<
+    Mutex<HashMap<(PathBuf, ExcelPageOptions), CachedOfficePreview>>,
+> = OnceLock::new();
 
-fn office_preview_cache() -> &'static Mutex<HashMap<PathBuf, CachedOfficePreview>> {
+fn office_preview_cache(
+) -> &'static Mutex<HashMap<(PathBuf, ExcelPageOptions), CachedOfficePreview>> {
     OFFICE_PREVIEW_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 #[tauri::command]
-pub async fn prepare_document_preview(path: String) -> Result<PreparedDocumentPreview, String> {
-    tauri::async_runtime::spawn_blocking(move || prepare_document_preview_blocking(path))
-        .await
-        .map_err(|error| format!("准备文档预览任务失败: {error}"))?
+pub async fn prepare_document_preview(
+    path: String,
+    excel_options: Option<ExcelPageOptions>,
+) -> Result<PreparedDocumentPreview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        prepare_document_preview_blocking(path, excel_options.unwrap_or_default())
+    })
+    .await
+    .map_err(|error| format!("准备文档预览任务失败: {error}"))?
 }
 
-fn prepare_document_preview_blocking(path: String) -> Result<PreparedDocumentPreview, String> {
+fn prepare_document_preview_blocking(
+    path: String,
+    excel_options: ExcelPageOptions,
+) -> Result<PreparedDocumentPreview, String> {
     let source_path = PathBuf::from(path);
     let kind = detect_document_kind(&source_path);
 
@@ -71,7 +85,12 @@ fn prepare_document_preview_blocking(path: String) -> Result<PreparedDocumentPre
             })
         }
         DocumentKind::Word | DocumentKind::Excel | DocumentKind::PowerPoint => {
-            prepare_office_preview(source_path, kind)
+            let effective_options = if kind == DocumentKind::Excel {
+                excel_options
+            } else {
+                ExcelPageOptions::default()
+            };
+            prepare_office_preview(source_path, kind, effective_options)
         }
         DocumentKind::Image | DocumentKind::Text | DocumentKind::Unknown => Err(format!(
             "不支持预览此文件格式: {}",
@@ -86,16 +105,18 @@ fn prepare_document_preview_blocking(path: String) -> Result<PreparedDocumentPre
 fn prepare_office_preview(
     source_path: PathBuf,
     kind: DocumentKind,
+    excel_options: ExcelPageOptions,
 ) -> Result<PreparedDocumentPreview, String> {
     cleanup_stale_preview_files();
     let source_path = fs::canonicalize(&source_path)
         .map_err(|error| format!("无法解析 Office 源文件路径: {error}"))?;
-    let fingerprint = source_fingerprint(&source_path)?;
+    let fingerprint = source_fingerprint(&source_path, excel_options)?;
+    let cache_key = (fingerprint.path.clone(), fingerprint.excel_options);
     let mut cache = office_preview_cache()
         .lock()
         .map_err(|_| "Office 预览缓存锁已失效".to_string())?;
 
-    if let Some(cached) = cache.get(&fingerprint.path) {
+    if let Some(cached) = cache.get(&cache_key) {
         if cached.fingerprint == fingerprint
             && Path::new(&cached.prepared.pdf_path).is_file()
             && cached.prepared.page_count > 0
@@ -106,7 +127,7 @@ fn prepare_office_preview(
 
     // Keep the lock through conversion so concurrent requests cannot export the
     // same Office document or compete for the Office COM automation pipeline.
-    let generated_pdf = convert_office_to_pdf(&fingerprint.path, kind)?;
+    let generated_pdf = convert_office_to_pdf_with_options(&fingerprint.path, kind, excel_options)?;
     let cache_path = preview_cache_path(&fingerprint);
     move_to_preview_cache(&generated_pdf, &cache_path)?;
     let page_count = match pdf_page_count(&cache_path) {
@@ -122,7 +143,7 @@ fn prepare_office_preview(
     };
 
     if let Some(previous) = cache.insert(
-        fingerprint.path.clone(),
+        cache_key,
         CachedOfficePreview {
             fingerprint,
             prepared: prepared.clone(),
@@ -159,7 +180,10 @@ fn cleanup_stale_preview_files() {
     }
 }
 
-fn source_fingerprint(path: &Path) -> Result<SourceFingerprint, String> {
+fn source_fingerprint(
+    path: &Path,
+    excel_options: ExcelPageOptions,
+) -> Result<SourceFingerprint, String> {
     let metadata = fs::metadata(path).map_err(|error| format!("无法读取源文件信息: {error}"))?;
     if !metadata.is_file() {
         return Err("预览源路径不是文件".to_string());
@@ -172,6 +196,7 @@ fn source_fingerprint(path: &Path) -> Result<SourceFingerprint, String> {
         path: path.to_path_buf(),
         size: metadata.len(),
         modified,
+        excel_options,
     })
 }
 
@@ -461,7 +486,9 @@ mod tests {
     #[test]
     fn rejects_unsupported_preview_formats_before_io() {
         for path in ["fixture.png", "fixture.txt", "fixture"] {
-            let error = prepare_document_preview_blocking(path.to_string()).unwrap_err();
+            let error =
+                prepare_document_preview_blocking(path.to_string(), ExcelPageOptions::default())
+                    .unwrap_err();
             assert!(error.contains("不支持预览此文件格式"), "{error}");
         }
     }
@@ -503,6 +530,7 @@ mod tests {
             path: PathBuf::from("documents/a/report.docx"),
             size: 10,
             modified,
+            excel_options: ExcelPageOptions::default(),
         };
         assert_eq!(original, original.clone());
         assert_ne!(
@@ -531,6 +559,30 @@ mod tests {
             preview_cache_path(&original),
             preview_cache_path(&same_stem_elsewhere)
         );
+    }
+
+    #[test]
+    fn fingerprint_changes_with_excel_page_options() {
+        let modified = UNIX_EPOCH + Duration::from_secs(100);
+        let base = SourceFingerprint {
+            path: PathBuf::from("documents/report.xlsx"),
+            size: 1024,
+            modified,
+            excel_options: ExcelPageOptions::default(),
+        };
+        let fit_cols = SourceFingerprint {
+            excel_options: ExcelPageOptions::from_strings("fitAllColumns", "original"),
+            ..base.clone()
+        };
+        let landscape = SourceFingerprint {
+            excel_options: ExcelPageOptions::from_strings("original", "landscape"),
+            ..base.clone()
+        };
+        assert_ne!(base, fit_cols);
+        assert_ne!(base, landscape);
+        assert_ne!(fit_cols, landscape);
+        assert_ne!(preview_cache_path(&base), preview_cache_path(&fit_cols));
+        assert_ne!(preview_cache_path(&base), preview_cache_path(&landscape));
     }
 
     #[test]

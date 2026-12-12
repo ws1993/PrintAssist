@@ -61,6 +61,14 @@ pub struct SystemPrinter {
     pub error: Option<String>,
 }
 
+fn default_page_scale_mode() -> String {
+    "fit".to_string()
+}
+
+fn default_excel_option() -> String {
+    "original".to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedPrintSettingsPayload {
@@ -73,6 +81,15 @@ pub struct ResolvedPrintSettingsPayload {
     pub page_range_expression: String,
     /// 选中的纸盒编号（DMBIN）；None 表示不干预，沿用驱动默认。
     pub paper_source: Option<u16>,
+    /// 纸张缩放模式：`fit`（默认）/ `actual` / `shrink`。
+    #[serde(default = "default_page_scale_mode")]
+    pub page_scale_mode: String,
+    /// Excel 源文档缩放：`original`（默认）/ `fitSheet` / `fitAllColumns` / `fitAllRows`。
+    #[serde(default = "default_excel_option")]
+    pub excel_scale_mode: String,
+    /// Excel 源文档方向：`original`（默认）/ `landscape` / `portrait`。
+    #[serde(default = "default_excel_option")]
+    pub excel_orientation: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,5 +211,31 @@ mod tests {
         assert_eq!(value["duplex"]["support"], "unknown");
         assert_eq!(value["paperSources"], serde_json::json!([]));
         assert!(value.get("error").is_none());
+    }
+
+    #[test]
+    fn deserializes_legacy_print_settings_payload_with_default_scaling_fields() {
+        let legacy_json = serde_json::json!({
+            "printerName": "Office Printer",
+            "colorMode": "monochrome",
+            "sidesMode": "simplex",
+            "flipMode": "longEdge",
+            "copies": 1,
+            "pageRangeMode": "all",
+            "pageRangeExpression": "",
+            "paperSource": null
+        });
+
+        let payload: ResolvedPrintSettingsPayload =
+            serde_json::from_value(legacy_json).expect("legacy payload should deserialize");
+
+        assert_eq!(payload.page_scale_mode, "fit");
+        assert_eq!(payload.excel_scale_mode, "original");
+        assert_eq!(payload.excel_orientation, "original");
+
+        let serialized = serde_json::to_value(&payload).expect("payload should serialize");
+        assert_eq!(serialized["pageScaleMode"], "fit");
+        assert_eq!(serialized["excelScaleMode"], "original");
+        assert_eq!(serialized["excelOrientation"], "original");
     }
 }

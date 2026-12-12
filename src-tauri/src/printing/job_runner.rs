@@ -4,11 +4,13 @@ use std::thread;
 use std::time::Duration;
 
 use crate::contracts::{PrintBatchResultItem, PrintQueueItemPayload};
-use crate::documents::office::convert_office_to_pdf;
+use crate::documents::office::convert_office_to_pdf_with_options;
 use crate::documents::pdf_pages::extract_pages_to_temp_pdf;
 #[cfg(windows)]
 use crate::documents::print_shell::print_file_to_printer;
-use crate::documents::{detect_document_kind, DocumentKind, PrintSides};
+use crate::documents::{
+    detect_document_kind, DocumentKind, ExcelPageOptions, PageScaleMode, PrintSides,
+};
 use crate::printers;
 
 /// Shell `printto` / staged PDF handlers may open files asynchronously.
@@ -99,6 +101,15 @@ fn print_item_windows(
     let copies = item.settings.copies.max(1);
     let sides = resolve_print_sides(&item.settings.sides_mode, &item.settings.flip_mode);
     let paper_source = item.settings.paper_source;
+    let scale_mode = PageScaleMode::parse(&item.settings.page_scale_mode);
+    let excel_options = if kind == DocumentKind::Excel {
+        ExcelPageOptions::from_strings(
+            &item.settings.excel_scale_mode,
+            &item.settings.excel_orientation,
+        )
+    } else {
+        ExcelPageOptions::default()
+    };
 
     match kind {
         DocumentKind::Image => crate::documents::image_print::print_image_to_printer(
@@ -117,13 +128,23 @@ fn print_item_windows(
             } else {
                 path.to_path_buf()
             };
-            print_pdf_preserving_orientation(&pdf_path, printer, copies, sides, paper_source)
+            print_pdf_preserving_orientation(
+                &pdf_path,
+                printer,
+                copies,
+                sides,
+                paper_source,
+                scale_mode,
+            )
         }
 
         DocumentKind::Word => {
-            // COM PrintOut cannot request duplex; duplex jobs must go through
-            // the PDF path where the DEVMODE dmDuplex field is applied.
-            if sides != PrintSides::Simplex || paper_source.is_some() {
+            // COM PrintOut cannot request duplex/paper-source/exact GDI scaling;
+            // those jobs must go through the PDF path.
+            if sides != PrintSides::Simplex
+                || paper_source.is_some()
+                || scale_mode != PageScaleMode::Fit
+            {
                 return fallback_office_via_pdf(
                     item,
                     path,
@@ -131,7 +152,9 @@ fn print_item_windows(
                     custom_range,
                     temporary_paths,
                     sides,
-                    "Word 双面或纸盒打印需要 PDF 路径",
+                    scale_mode,
+                    ExcelPageOptions::default(),
+                    "Word 双面、纸盒或页面缩放打印需要 PDF 路径",
                 );
             }
             // Word COM PrintOut honors section PageSetup orientation.
@@ -153,6 +176,8 @@ fn print_item_windows(
                         custom_range,
                         temporary_paths,
                         sides,
+                        scale_mode,
+                        ExcelPageOptions::default(),
                         &office_error,
                     )
                 }
@@ -160,12 +185,16 @@ fn print_item_windows(
         }
 
         DocumentKind::Excel | DocumentKind::PowerPoint => {
-            if custom_range || sides != PrintSides::Simplex || paper_source.is_some() {
-                // Custom ranges and duplex both require the PDF path.
+            if custom_range
+                || sides != PrintSides::Simplex
+                || paper_source.is_some()
+                || scale_mode != PageScaleMode::Fit
+            {
+                // Custom ranges, duplex, paper source and exact GDI scaling require the PDF path.
                 let reason = if custom_range {
                     "自定义页码"
                 } else {
-                    "Excel/PPT 双面或纸盒打印需要 PDF 路径"
+                    "Excel/PPT 双面、纸盒或页面缩放打印需要 PDF 路径"
                 };
                 return fallback_office_via_pdf(
                     item,
@@ -174,12 +203,20 @@ fn print_item_windows(
                     custom_range,
                     temporary_paths,
                     sides,
+                    scale_mode,
+                    excel_options,
                     reason,
                 );
             }
 
-            match crate::documents::office_print::print_office_to_printer(
-                path, kind, printer, copies, "all", "",
+            match crate::documents::office_print::print_office_to_printer_with_options(
+                path,
+                kind,
+                printer,
+                copies,
+                "all",
+                "",
+                excel_options,
             ) {
                 Ok(()) => Ok(()),
                 Err(office_error) => fallback_office_via_pdf(
@@ -189,6 +226,8 @@ fn print_item_windows(
                     false,
                     temporary_paths,
                     sides,
+                    scale_mode,
+                    excel_options,
                     &office_error,
                 ),
             }
@@ -221,6 +260,7 @@ fn print_pdf_preserving_orientation(
     copies: u32,
     sides: PrintSides,
     paper_source: Option<u16>,
+    scale_mode: PageScaleMode,
 ) -> Result<(), String> {
     crate::documents::pdf_print::print_pdf_to_printer(
         pdf_path,
@@ -228,6 +268,7 @@ fn print_pdf_preserving_orientation(
         copies,
         sides,
         paper_source,
+        scale_mode,
     )
 }
 
@@ -239,13 +280,15 @@ fn fallback_office_via_pdf(
     custom_range: bool,
     temporary_paths: &mut Vec<PathBuf>,
     sides: PrintSides,
+    scale_mode: PageScaleMode,
+    excel_options: ExcelPageOptions,
     prior_error: &str,
 ) -> Result<(), String> {
     let printer = item.settings.printer_name.as_str();
     let paper_source = item.settings.paper_source;
     let copies = item.settings.copies.max(1);
 
-    let pdf_path = match convert_office_to_pdf(path, kind) {
+    let pdf_path = match convert_office_to_pdf_with_options(path, kind, excel_options) {
         Ok(pdf) => {
             temporary_paths.push(pdf.clone());
             pdf
@@ -256,6 +299,11 @@ fn fallback_office_via_pdf(
                 // fail loudly instead of silently printing single-sided.
                 return Err(format!(
                     "{prior_error}；Office 转 PDF 失败：{convert_error}；双面打印无法使用关联程序回退"
+                ));
+            }
+            if !excel_options.is_original() || scale_mode != PageScaleMode::Fit {
+                return Err(format!(
+                    "{prior_error}；Office 转 PDF 失败：{convert_error}；自定义缩放或方向无法使用关联程序回退"
                 ));
             }
             if !item.allow_association_fallback {
@@ -289,7 +337,7 @@ fn fallback_office_via_pdf(
         pdf_path
     };
 
-    print_pdf_preserving_orientation(&pdf_path, printer, copies, sides, paper_source)
+    print_pdf_preserving_orientation(&pdf_path, printer, copies, sides, paper_source, scale_mode)
 }
 
 fn validate_printer_capabilities(item: &PrintQueueItemPayload) -> Result<(), String> {

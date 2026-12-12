@@ -204,6 +204,7 @@ impl NativePdfRasterContext {
             width,
             height,
             pixels,
+            physical_size_inches: None,
         })
     }
 }

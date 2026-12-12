@@ -20,7 +20,8 @@ use windows::Win32::Graphics::Gdi::{
     BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DEVMODEW, DEVMODE_DUPLEX, DIB_RGB_COLORS,
     DMDUP_HORIZONTAL, DMDUP_SIMPLEX, DMDUP_VERTICAL, DMORIENT_LANDSCAPE, DMORIENT_PORTRAIT,
     DM_DEFAULTSOURCE, DM_DUPLEX, DM_IN_BUFFER, DM_ORIENTATION, DM_OUT_BUFFER, HALFTONE, HBITMAP,
-    HDC, HORZRES, LOGPIXELSX, SRCCOPY, VERTRES,
+    HDC, HORZRES, LOGPIXELSX, LOGPIXELSY, PHYSICALHEIGHT, PHYSICALOFFSETX, PHYSICALOFFSETY,
+    PHYSICALWIDTH, SRCCOPY, VERTRES,
 };
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppBGRA, IWICBitmapFrameDecode, IWICBitmapSource,
@@ -39,7 +40,7 @@ use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, STREAM_SEEK_END, STREAM_SEEK_SET,
 };
 
-use super::PrintSides;
+use super::{PageScaleMode, PrintSides};
 
 /// Prints an image while preserving its orientation and maximizing page coverage.
 pub fn print_image_to_printer(
@@ -63,6 +64,7 @@ pub fn print_image_to_printer(
         copies,
         sides,
         paper_source,
+        PageScaleMode::Fit,
     )
 }
 
@@ -107,6 +109,7 @@ pub fn print_decoded_pages(
     copies: u32,
     sides: PrintSides,
     paper_source: Option<u16>,
+    scale_mode: PageScaleMode,
 ) -> Result<(), String> {
     if pages.is_empty() {
         return Err("没有可打印的页面".to_string());
@@ -117,7 +120,7 @@ pub fn print_decoded_pages(
 
     let copy_count = copies.max(1);
     for _ in 0..copy_count {
-        print_decoded_pages_once(pages, printer_name, sides, paper_source)?;
+        print_decoded_pages_once(pages, printer_name, sides, paper_source, scale_mode)?;
     }
     Ok(())
 }
@@ -128,6 +131,9 @@ pub struct DecodedImage {
     pub height: u32,
     /// BGRA8 pixels, row-major, top-down.
     pub pixels: Vec<u8>,
+    /// Physical page size in inches `(width, height)` when known (e.g. from PDF page DIPs).
+    /// Images leave this as `None` so they always use printable-area Fit scaling.
+    pub physical_size_inches: Option<(f64, f64)>,
 }
 
 pub fn decode_image_bgra(file_path: &Path) -> Result<DecodedImage, String> {
@@ -202,6 +208,7 @@ pub fn decode_image_bgra(file_path: &Path) -> Result<DecodedImage, String> {
             width,
             height,
             pixels,
+            physical_size_inches: None,
         })
     })();
 
@@ -280,6 +287,7 @@ fn print_decoded_pages_once(
     printer_name: &str,
     sides: PrintSides,
     paper_source: Option<u16>,
+    scale_mode: PageScaleMode,
 ) -> Result<(), String> {
     let printer_wide = os_str_to_wide(OsStr::new(printer_name));
     let mut printer_handle = HANDLE::default();
@@ -348,7 +356,7 @@ fn print_decoded_pages_once(
             if unsafe { StartPage(hdc) } <= 0 {
                 return Err("StartPage 失败".to_string());
             }
-            draw_image_on_page(hdc, page)?;
+            draw_image_on_page(hdc, page, scale_mode)?;
             if unsafe { EndPage(hdc) } <= 0 {
                 return Err("EndPage 失败".to_string());
             }
@@ -891,18 +899,74 @@ fn set_duplex_from_sides(devmode_bytes: &mut [u8], sides: PrintSides) {
     devmode.dmDuplex = requested_duplex;
 }
 
-fn draw_image_on_page(hdc: HDC, image: &DecodedImage) -> Result<(), String> {
-    let page_width = unsafe { GetDeviceCaps(hdc, HORZRES) };
-    let page_height = unsafe { GetDeviceCaps(hdc, VERTRES) };
-    if page_width <= 0 || page_height <= 0 {
+/// Tolerance (~2 mm) before `Shrink` considers a page oversized relative to physical paper.
+/// Prevents rounding differences (e.g. 210.0mm vs 209.9mm A4) from triggering unnecessary downscaling.
+const OVERSIZE_TOLERANCE_INCHES: f64 = 0.08;
+
+/// Printer device coordinate metrics for a single page DC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrinterPageMetrics {
+    pub printable_width: u32,
+    pub printable_height: u32,
+    pub physical_width: u32,
+    pub physical_height: u32,
+    pub offset_x: i32,
+    pub offset_y: i32,
+    pub dpi_x: u32,
+    pub dpi_y: u32,
+}
+
+fn query_printer_page_metrics(hdc: HDC) -> Result<PrinterPageMetrics, String> {
+    let printable_w = unsafe { GetDeviceCaps(hdc, HORZRES) };
+    let printable_h = unsafe { GetDeviceCaps(hdc, VERTRES) };
+    if printable_w <= 0 || printable_h <= 0 {
         return Err("无法读取打印机可打印区域".to_string());
     }
 
-    let dest = compute_destination_rect(
-        page_width as u32,
-        page_height as u32,
+    let raw_phys_w = unsafe { GetDeviceCaps(hdc, PHYSICALWIDTH) };
+    let raw_phys_h = unsafe { GetDeviceCaps(hdc, PHYSICALHEIGHT) };
+    let raw_offset_x = unsafe { GetDeviceCaps(hdc, PHYSICALOFFSETX) };
+    let raw_offset_y = unsafe { GetDeviceCaps(hdc, PHYSICALOFFSETY) };
+
+    let (physical_width, physical_height, offset_x, offset_y) =
+        if raw_phys_w >= printable_w && raw_phys_h >= printable_h {
+            (
+                raw_phys_w as u32,
+                raw_phys_h as u32,
+                raw_offset_x.max(0),
+                raw_offset_y.max(0),
+            )
+        } else {
+            (printable_w as u32, printable_h as u32, 0, 0)
+        };
+
+    let dpi_x = unsafe { GetDeviceCaps(hdc, LOGPIXELSX) }.max(0) as u32;
+    let dpi_y = unsafe { GetDeviceCaps(hdc, LOGPIXELSY) }.max(0) as u32;
+
+    Ok(PrinterPageMetrics {
+        printable_width: printable_w as u32,
+        printable_height: printable_h as u32,
+        physical_width,
+        physical_height,
+        offset_x,
+        offset_y,
+        dpi_x,
+        dpi_y,
+    })
+}
+
+fn draw_image_on_page(
+    hdc: HDC,
+    image: &DecodedImage,
+    scale_mode: PageScaleMode,
+) -> Result<(), String> {
+    let metrics = query_printer_page_metrics(hdc)?;
+    let dest = compute_page_destination_rect(
+        metrics,
         image.width,
         image.height,
+        image.physical_size_inches,
+        scale_mode,
     );
 
     let hbitmap = create_dib_bitmap(hdc, image)?;
@@ -943,6 +1007,82 @@ fn draw_image_on_page(hdc: HDC, image: &DecodedImage) -> Result<(), String> {
         return Err("绘制图片到打印机失败".to_string());
     }
     Ok(())
+}
+
+/// Compute target GDI RECT (relative to printable-area origin) according to `scale_mode`.
+pub fn compute_page_destination_rect(
+    metrics: PrinterPageMetrics,
+    image_width: u32,
+    image_height: u32,
+    physical_size_inches: Option<(f64, f64)>,
+    scale_mode: PageScaleMode,
+) -> RECT {
+    if scale_mode == PageScaleMode::Fit {
+        return compute_destination_rect(
+            metrics.printable_width,
+            metrics.printable_height,
+            image_width,
+            image_height,
+        );
+    }
+
+    let Some((phys_w_in, phys_h_in)) = physical_size_inches else {
+        return compute_destination_rect(
+            metrics.printable_width,
+            metrics.printable_height,
+            image_width,
+            image_height,
+        );
+    };
+
+    if !phys_w_in.is_finite()
+        || !phys_h_in.is_finite()
+        || phys_w_in <= 0.0
+        || phys_h_in <= 0.0
+        || metrics.dpi_x == 0
+        || metrics.dpi_y == 0
+    {
+        return compute_destination_rect(
+            metrics.printable_width,
+            metrics.printable_height,
+            image_width,
+            image_height,
+        );
+    }
+
+    let draw_w = phys_w_in * f64::from(metrics.dpi_x);
+    let draw_h = phys_h_in * f64::from(metrics.dpi_y);
+
+    if scale_mode == PageScaleMode::Shrink {
+        let tol_x = OVERSIZE_TOLERANCE_INCHES * f64::from(metrics.dpi_x);
+        let tol_y = OVERSIZE_TOLERANCE_INCHES * f64::from(metrics.dpi_y);
+        if draw_w > f64::from(metrics.physical_width) + tol_x
+            || draw_h > f64::from(metrics.physical_height) + tol_y
+        {
+            return compute_destination_rect(
+                metrics.printable_width,
+                metrics.printable_height,
+                image_width,
+                image_height,
+            );
+        }
+    }
+
+    let draw_w_px = draw_w.round().max(1.0);
+    let draw_h_px = draw_h.round().max(1.0);
+    // Align to physical paper center, then convert from physical-paper coordinates
+    // to GDI printable-area coordinates by subtracting hardware offsets.
+    let left =
+        ((f64::from(metrics.physical_width) - draw_w_px) / 2.0).round() as i32 - metrics.offset_x;
+    let top =
+        ((f64::from(metrics.physical_height) - draw_h_px) / 2.0).round() as i32 - metrics.offset_y;
+
+    RECT {
+        left,
+        top,
+        right: left + draw_w_px as i32,
+        bottom: top + draw_h_px as i32,
+    }
 }
 
 /// Fit image into the page while preserving aspect ratio and maximizing size.
@@ -1198,19 +1338,140 @@ mod tests {
         };
 
         set_duplex_from_sides(devmode_bytes, PrintSides::DuplexLongEdge);
-        unsafe {
-            assert_eq!(devmode.dmFields & DM_DUPLEX, DM_DUPLEX);
-            assert_eq!(devmode.dmDuplex, DMDUP_VERTICAL);
-        }
+        assert_eq!(devmode.dmFields & DM_DUPLEX, DM_DUPLEX);
+        assert_eq!(devmode.dmDuplex, DMDUP_VERTICAL);
 
         set_duplex_from_sides(devmode_bytes, PrintSides::DuplexShortEdge);
-        unsafe {
-            assert_eq!(devmode.dmDuplex, DMDUP_HORIZONTAL);
-        }
+        assert_eq!(devmode.dmDuplex, DMDUP_HORIZONTAL);
 
         set_duplex_from_sides(devmode_bytes, PrintSides::Simplex);
-        unsafe {
-            assert_eq!(devmode.dmDuplex, DMDUP_SIMPLEX);
+        assert_eq!(devmode.dmDuplex, DMDUP_SIMPLEX);
+    }
+
+    fn a4_metrics_with_margins() -> PrinterPageMetrics {
+        // Standard A4 at 300 DPI: 210mm x 297mm = 2480 x 3508 px; ~5mm (60px) hardware margin per side.
+        PrinterPageMetrics {
+            printable_width: 2360,
+            printable_height: 3388,
+            physical_width: 2480,
+            physical_height: 3508,
+            offset_x: 60,
+            offset_y: 60,
+            dpi_x: 300,
+            dpi_y: 300,
         }
+    }
+
+    #[test]
+    fn actual_mode_maps_a4_pdf_1to1_onto_a4_paper_with_hardware_margins() {
+        let metrics = a4_metrics_with_margins();
+        let a4_inches = (210.0 / 25.4, 297.0 / 25.4);
+        let rect = compute_page_destination_rect(
+            metrics,
+            2480,
+            3508,
+            Some(a4_inches),
+            PageScaleMode::Actual,
+        );
+        assert_eq!(rect.left, -60);
+        assert_eq!(rect.top, -60);
+        assert_eq!(rect.right - rect.left, 2480);
+        assert_eq!(rect.bottom - rect.top, 3508);
+    }
+
+    #[test]
+    fn actual_mode_fills_virtual_printer_with_zero_offset() {
+        let metrics = PrinterPageMetrics {
+            printable_width: 2480,
+            printable_height: 3508,
+            physical_width: 2480,
+            physical_height: 3508,
+            offset_x: 0,
+            offset_y: 0,
+            dpi_x: 300,
+            dpi_y: 300,
+        };
+        let a4_inches = (210.0 / 25.4, 297.0 / 25.4);
+        let rect = compute_page_destination_rect(
+            metrics,
+            2480,
+            3508,
+            Some(a4_inches),
+            PageScaleMode::Actual,
+        );
+        assert_eq!(rect.left, 0);
+        assert_eq!(rect.top, 0);
+        assert_eq!(rect.right, 2480);
+        assert_eq!(rect.bottom, 3508);
+    }
+
+    #[test]
+    fn shrink_mode_keeps_actual_size_for_a4_within_tolerance() {
+        let metrics = a4_metrics_with_margins();
+        // Slightly larger than A4 by 0.5mm (~0.02 in), well within the 0.08 in tolerance.
+        let slightly_over_a4 = (210.5 / 25.4, 297.5 / 25.4);
+        let rect = compute_page_destination_rect(
+            metrics,
+            2486,
+            3514,
+            Some(slightly_over_a4),
+            PageScaleMode::Shrink,
+        );
+        assert!(
+            rect.left < 0,
+            "should stay in 1:1 actual coordinates, got left={}",
+            rect.left
+        );
+        assert!(rect.right - rect.left >= 2480);
+    }
+
+    #[test]
+    fn shrink_mode_scales_down_a3_pdf_into_a4_printable_area() {
+        let metrics = a4_metrics_with_margins();
+        let a3_inches = (297.0 / 25.4, 420.0 / 25.4);
+        let rect = compute_page_destination_rect(
+            metrics,
+            3508,
+            4961,
+            Some(a3_inches),
+            PageScaleMode::Shrink,
+        );
+        assert!(rect.left >= 0 && rect.top >= 0);
+        assert!(rect.right <= metrics.printable_width as i32);
+        assert!(rect.bottom <= metrics.printable_height as i32);
+    }
+
+    #[test]
+    fn actual_mode_without_physical_size_falls_back_to_fit() {
+        let metrics = a4_metrics_with_margins();
+        let rect = compute_page_destination_rect(metrics, 2480, 3508, None, PageScaleMode::Actual);
+        let legacy = compute_destination_rect(
+            metrics.printable_width,
+            metrics.printable_height,
+            2480,
+            3508,
+        );
+        assert_eq!(rect.left, legacy.left);
+        assert_eq!(rect.top, legacy.top);
+        assert_eq!(rect.right, legacy.right);
+        assert_eq!(rect.bottom, legacy.bottom);
+    }
+
+    #[test]
+    fn fit_mode_matches_legacy_destination_rect() {
+        let metrics = a4_metrics_with_margins();
+        let a4_inches = (210.0 / 25.4, 297.0 / 25.4);
+        let rect =
+            compute_page_destination_rect(metrics, 2480, 3508, Some(a4_inches), PageScaleMode::Fit);
+        let legacy = compute_destination_rect(
+            metrics.printable_width,
+            metrics.printable_height,
+            2480,
+            3508,
+        );
+        assert_eq!(rect.left, legacy.left);
+        assert_eq!(rect.top, legacy.top);
+        assert_eq!(rect.right, legacy.right);
+        assert_eq!(rect.bottom, legacy.bottom);
     }
 }

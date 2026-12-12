@@ -272,6 +272,9 @@ mod tests {
                 page_range_mode: "all".to_string(),
                 page_range_expression: String::new(),
                 paper_source: None,
+                page_scale_mode: "fit".to_string(),
+                excel_scale_mode: "original".to_string(),
+                excel_orientation: "original".to_string(),
             },
             allow_association_fallback: true,
         }

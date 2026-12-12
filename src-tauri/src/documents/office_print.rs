@@ -7,8 +7,9 @@ use std::path::Path;
 
 use windows::core::VARIANT;
 
+use super::office::apply_excel_page_options;
 use super::office_com::{absolute_path_text, set_active_printer, ComApartment, DispatchObject};
-use super::DocumentKind;
+use super::{DocumentKind, ExcelPageOptions};
 
 /// Prints an Office document via desktop Office COM automation.
 ///
@@ -21,6 +22,27 @@ pub fn print_office_to_printer(
     copies: u32,
     page_range_mode: &str,
     page_range_expression: &str,
+) -> Result<(), String> {
+    print_office_to_printer_with_options(
+        path,
+        kind,
+        printer_name,
+        copies,
+        page_range_mode,
+        page_range_expression,
+        ExcelPageOptions::default(),
+    )
+}
+
+/// Prints an Office document via desktop Office COM automation with optional Excel page setup.
+pub fn print_office_to_printer_with_options(
+    path: &Path,
+    kind: DocumentKind,
+    printer_name: &str,
+    copies: u32,
+    page_range_mode: &str,
+    page_range_expression: &str,
+    excel_options: ExcelPageOptions,
 ) -> Result<(), String> {
     if !path.exists() {
         return Err(format!("文件不存在：{}", path.display()));
@@ -51,7 +73,9 @@ pub fn print_office_to_printer(
             custom_pages,
             page_range_expression,
         ),
-        DocumentKind::Excel => print_excel(&absolute_input, printer_name, copy_count),
+        DocumentKind::Excel => {
+            print_excel(&absolute_input, printer_name, copy_count, excel_options)
+        }
         DocumentKind::PowerPoint => print_powerpoint(&absolute_input, printer_name, copy_count),
         _ => Err("不是 Office 文档".to_string()),
     }
@@ -123,7 +147,12 @@ fn print_word(
     result.map_err(|error| format!("Word 直接打印失败：{error}"))
 }
 
-fn print_excel(absolute_input: &str, printer_name: &str, copies: u32) -> Result<(), String> {
+fn print_excel(
+    absolute_input: &str,
+    printer_name: &str,
+    copies: u32,
+    excel_options: ExcelPageOptions,
+) -> Result<(), String> {
     let application = DispatchObject::create_application("Excel.Application")?;
     let result = (|| {
         let _ = application.put_bool_property("Visible", false);
@@ -144,6 +173,7 @@ fn print_excel(absolute_input: &str, printer_name: &str, copies: u32) -> Result<
         let workbook = DispatchObject::from_variant(&workbook_variant)?;
 
         let print_result = (|| {
+            apply_excel_page_options(&application, &workbook, excel_options)?;
             // PrintOut(From, To, Copies, ...) — empty optional From/To.
             workbook.call_unit(
                 "PrintOut",

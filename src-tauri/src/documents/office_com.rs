@@ -90,8 +90,23 @@ impl DispatchObject {
         self.invoke(name, DISPATCH_PROPERTYGET, Vec::new())
     }
 
+    pub fn get_i32_property(&self, name: &str) -> Result<i32, String> {
+        let variant = self.get_property(name)?;
+        variant_to_i32(&variant)
+    }
+
     pub fn get_object_property(&self, name: &str) -> Result<Self, String> {
         let variant = self.get_property(name)?;
+        Self::from_variant(&variant)
+    }
+
+    /// Reads an indexed COM collection member (e.g. `Worksheets.Item(1)`).
+    pub fn get_indexed_object_property(&self, name: &str, index: i32) -> Result<Self, String> {
+        let variant = self.invoke(
+            name,
+            DISPATCH_FLAGS(DISPATCH_PROPERTYGET.0 | DISPATCH_METHOD.0),
+            vec![VARIANT::from(index)],
+        )?;
         Self::from_variant(&variant)
     }
 
@@ -181,6 +196,25 @@ fn resolve_dispid(dispatch: &IDispatch, name: &str) -> Result<i32, String> {
     unsafe { dispatch.GetIDsOfNames(&GUID::zeroed(), &name_pointer, 1, 0, &mut dispid) }
         .map_err(|error| format!("找不到成员 {name}：{error}"))?;
     Ok(dispid)
+}
+
+fn variant_to_i32(variant: &VARIANT) -> Result<i32, String> {
+    // VT_I2 = 2, VT_I4 = 3, VT_UI2 = 18, VT_UI4 = 19, VT_INT = 22, VT_UINT = 23
+    unsafe {
+        let raw = variant.as_raw();
+        let variant_type = raw.Anonymous.Anonymous.vt;
+        match variant_type {
+            2 => Ok(i32::from(raw.Anonymous.Anonymous.Anonymous.iVal)),
+            3 => Ok(raw.Anonymous.Anonymous.Anonymous.lVal),
+            18 => Ok(i32::from(raw.Anonymous.Anonymous.Anonymous.uiVal)),
+            19 => i32::try_from(raw.Anonymous.Anonymous.Anonymous.ulVal)
+                .map_err(|_| "COM 整数值超出 i32 范围".to_string()),
+            22 => Ok(raw.Anonymous.Anonymous.Anonymous.intVal),
+            23 => i32::try_from(raw.Anonymous.Anonymous.Anonymous.uintVal)
+                .map_err(|_| "COM 无符号整数值超出 i32 范围".to_string()),
+            _ => Err(format!("期望整数 VARIANT，实际类型为 {variant_type}")),
+        }
+    }
 }
 
 fn variant_to_idispatch(variant: &VARIANT) -> Result<IDispatch, String> {
