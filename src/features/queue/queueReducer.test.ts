@@ -416,6 +416,28 @@ describe('queueReducer 排序与人工调整', () => {
     ]);
   });
 
+  it('清空队列后保留排序偏好，人工顺序归零', () => {
+    let state = queueReducer(createEmptyQueueState(), {
+      type: 'append_files',
+      paths: THREE_FILES,
+    });
+    state = queueReducer(state, {
+      type: 'apply_sort',
+      rule: { field: 'added', direction: 'desc' },
+    });
+    state = queueReducer(state, {
+      type: 'reorder_item',
+      id: state.items[0].id,
+      toIndex: 2,
+    });
+    expect(state.manualOrder).toBe(true);
+
+    state = queueReducer(state, { type: 'clear_queue' });
+    expect(state.items).toHaveLength(0);
+    expect(state.sortRule).toEqual({ field: 'added', direction: 'desc' });
+    expect(state.manualOrder).toBe(false);
+  });
+
   it('apply_sort 强制覆盖此前的人工拖拽顺序', () => {
     let state = queueReducer(createEmptyQueueState(), {
       type: 'append_files',

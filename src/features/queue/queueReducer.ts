@@ -146,8 +146,11 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
       };
     }
 
-    case 'clear_queue':
-      return createEmptyQueueState();
+    case 'clear_queue': {
+      // 保留排序偏好：用户选过「拖入顺序」，清空队列后不该退回默认。
+      // 队列为空即没有人工顺序，manualOrder 回到 false 让新文件按规则归位。
+      return { ...createEmptyQueueState(), sortRule: state.sortRule };
+    }
 
     case 'update_override':
       return {

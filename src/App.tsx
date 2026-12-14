@@ -63,6 +63,11 @@ import { createEmptyQueueState, type QueueItem } from './domain/queueTypes';
 import { selectPrintableItems } from './domain/printBatch';
 import { SORT_FIELD_LABELS } from './domain/queueSort';
 import {
+  parseStoredQueueSortRule,
+  QUEUE_SORT_STORAGE_KEY,
+  serializeQueueSortRule,
+} from './domain/queueSortPrefs';
+import {
   parsePageRangeExpression,
   resolveBatchPageRange,
   type BatchPageRangeRequest,
@@ -84,8 +89,19 @@ import {
 import type { SystemPrinter } from './shared/contracts/printer';
 import type { PrintQueueItemPayload } from './shared/contracts/printJob';
 
+/** 启动时接回上次选择的排序字段；读取失败退回默认规则。 */
+function createInitialQueueState() {
+  const fallback = createEmptyQueueState();
+  try {
+    const stored = parseStoredQueueSortRule(localStorage.getItem(QUEUE_SORT_STORAGE_KEY));
+    return stored ? { ...fallback, sortRule: stored } : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export function App() {
-  const [queueState, dispatch] = useReducer(queueReducer, undefined, createEmptyQueueState);
+  const [queueState, dispatch] = useReducer(queueReducer, undefined, createInitialQueueState);
   const [printers, setPrinters] = useState<SystemPrinter[]>([]);
   const [loadingPrinters, setLoadingPrinters] = useState(true);
   // globalSettings 保存的是「用户意图」，不掺入按打印机能力的降级结果。
@@ -140,6 +156,18 @@ export function App() {
       // 存储不可用时降级为不持久化，不阻断打印流程
     }
   }, [globalSettings]);
+
+  // 记住用户选择的排序字段：装订习惯跨会话保留，不必每次重选。
+  useEffect(() => {
+    try {
+      const serialized = serializeQueueSortRule(queueState.sortRule);
+      if (serialized) {
+        localStorage.setItem(QUEUE_SORT_STORAGE_KEY, serialized);
+      }
+    } catch {
+      // 存储不可用时仅不持久化，不影响队列操作
+    }
+  }, [queueState.sortRule]);
 
   useEffect(() => {
     try {
