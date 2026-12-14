@@ -61,7 +61,7 @@ fn enumerate_printer_records() -> Result<Vec<PrinterRecord>, String> {
     if required_bytes == 0 {
         return match first_result {
             Ok(()) => Ok(Vec::new()),
-            Err(error) => Err(format!("EnumPrintersW size query failed: {error}")),
+            Err(error) => Err(format!("打印机枚举失败（大小查询）：{error}")),
         };
     }
 
@@ -76,7 +76,7 @@ fn enumerate_printer_records() -> Result<Vec<PrinterRecord>, String> {
             &mut returned_printers,
         )
     };
-    enumeration_result.map_err(|error| format!("EnumPrintersW enumeration failed: {error}"))?;
+    enumeration_result.map_err(|error| format!("打印机枚举失败：{error}"))?;
 
     let printer_information = unsafe {
         std::slice::from_raw_parts(

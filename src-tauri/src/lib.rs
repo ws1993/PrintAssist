@@ -16,6 +16,9 @@ pub fn run() {
     {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             let paths = collect_launch_paths(&args);
+            // 命令行/文件关联打开属于用户显式指定的文件，必须登记授权，
+            // 否则其页数探测会被授权校验拒绝（功能回归）。
+            commands::authorize_paths(&paths);
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_focus();
             }
@@ -39,6 +42,8 @@ pub fn run() {
             }
 
             let launch_paths = collect_launch_paths(&std::env::args().collect::<Vec<_>>());
+            // 首次启动携带的文件同样登记授权，保证页数探测可用。
+            commands::authorize_paths(&launch_paths);
             if !launch_paths.is_empty() {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {

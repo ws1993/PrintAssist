@@ -234,8 +234,15 @@ fn print_item_windows(
         }
 
         DocumentKind::Text => {
-            // Text still uses association printto; the DEVMODE is owned by the
-            // association handler, so duplex cannot be enforced here.
+            // 文本文件走系统关联程序的 printto，DEVMODE 归关联程序所有，
+            // 双面/纸盒都无法由本进程强制下发。界面已按「不支持双面」禁用该项，
+            // 这里再兜一层：万一有绕过界面的调用，宁可明确失败也不静默按单面输出。
+            if sides != PrintSides::Simplex {
+                return Err(
+                    "文本文件由系统关联程序打印，无法强制双面；请改选单面打印或先转为 PDF"
+                        .to_string(),
+                );
+            }
             match item.settings.paper_source {
                 // printto 的 DEVMODE 归关联程序，无法保证纸盒生效。
                 Some(_) => Err(

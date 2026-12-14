@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Emitter};
@@ -17,6 +18,57 @@ use crate::printing::job_runner::print_single_item;
 const GITHUB_LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/ws1993/PrintAssist/releases/latest";
 const GITHUB_RELEASES_PAGE: &str = "https://github.com/ws1993/PrintAssist/releases/latest";
+
+/// 本次会话内被用户明确授权访问的文件路径集合。
+///
+/// 所有进入队列的路径都必须先经 [`authorize_paths`] 登记：用户手动选择、
+/// 文件夹展开、拖放展开、以及启动参数/文件关联打开。文档探测与预览只对
+/// 集合内的路径开放，避免 WebView 内的任何脚本借探测接口枚举本地文件。
+fn authorized_paths() -> &'static Mutex<HashSet<String>> {
+    static PATHS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    PATHS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// 把路径规范化成可稳定比较的键。
+///
+/// Windows 的 `canonicalize` 会加上 `\\?\` 前缀并展开符号链接/短名，
+/// 因此登记与校验必须走同一套规范化，否则合法路径会被误拒。
+/// 规范化失败（文件尚未落盘等）时退回"绝对化 + 小写"的弱规范化。
+fn normalize_path_key(path: &str) -> String {
+    let candidate = Path::new(path);
+    if let Ok(canonical) = candidate.canonicalize() {
+        let text = canonical.to_string_lossy().to_string();
+        // 统一剥掉 verbatim 前缀，避免同一文件出现两种键。
+        let stripped = text
+            .strip_prefix(r"\\?\")
+            .map(|rest| rest.to_string())
+            .unwrap_or(text);
+        return stripped.to_lowercase();
+    }
+    candidate
+        .to_string_lossy()
+        .replace('/', r"\")
+        .to_lowercase()
+}
+
+/// 登记一批"用户已授权访问"的路径，返回登记后的路径列表。
+pub fn authorize_paths(paths: &[String]) {
+    let Ok(mut guard) = authorized_paths().lock() else {
+        return;
+    };
+    for path in paths {
+        guard.insert(normalize_path_key(path));
+    }
+}
+
+/// 判断路径是否属于本次会话已授权集合。
+fn is_path_authorized(path: &str) -> bool {
+    let Ok(guard) = authorized_paths().lock() else {
+        // 锁中毒时不静默放行，交由上层报错。
+        return false;
+    };
+    guard.contains(&normalize_path_key(path))
+}
 
 /// Launch the downloaded NSIS installer so it survives app exit.
 ///
@@ -168,7 +220,7 @@ fn shell_execute_open(file: &str, parameters: &str) -> Result<(), String> {
 pub async fn list_system_printers() -> Result<Vec<SystemPrinter>, String> {
     tauri::async_runtime::spawn_blocking(printers::list_system_printers_sync)
         .await
-        .map_err(|error| format!("printer discovery task failed: {error}"))?
+        .map_err(|error| format!("打印机列表读取失败：{error}"))?
 }
 
 #[tauri::command]
@@ -187,12 +239,15 @@ pub async fn pick_files(app: AppHandle) -> Result<Vec<String>, String> {
         )
         .blocking_pick_files();
 
-    Ok(files
+    let picked: Vec<String> = files
         .unwrap_or_default()
         .into_iter()
         .filter_map(|file_path| file_path.into_path().ok())
         .map(|path| path.to_string_lossy().to_string())
-        .collect())
+        .collect();
+    // 用户在系统对话框里明确选中的文件，即本会话的授权范围。
+    authorize_paths(&picked);
+    Ok(picked)
 }
 
 #[tauri::command]
@@ -204,6 +259,7 @@ pub async fn pick_folder_files(app: AppHandle) -> Result<Vec<String>, String> {
 
     let mut paths = Vec::new();
     collect_path_argument(&folder_path.to_string_lossy(), &mut paths);
+    authorize_paths(&paths);
     Ok(paths)
 }
 
@@ -214,6 +270,8 @@ pub async fn expand_file_paths(paths: Vec<String>) -> Result<Vec<String>, String
     for path in paths {
         collect_path_argument(&path, &mut expanded);
     }
+    // 拖放/文件夹展开所得路径同样是"用户已选择"，在此登记授权。
+    authorize_paths(&expanded);
     Ok(expanded)
 }
 
@@ -247,7 +305,7 @@ pub async fn run_print_batch(
         )
     })
     .await
-    .map_err(|error| format!("print batch task failed: {error}"))
+    .map_err(|error| format!("打印批次任务失败：{error}"))
 }
 
 #[tauri::command]
@@ -595,6 +653,13 @@ pub struct DocumentProbeResult {
 #[tauri::command]
 pub async fn probe_document_info(path: String) -> Result<DocumentProbeResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        // 授权校验必须先于任何文件系统访问：一旦先 exists() 再判定，
+        // 探测接口本身就成了文件存在性侧信道。
+        if !is_path_authorized(&path) {
+            return Err(
+                "该文件不在本次会话的授权范围内，请先在应用内重新选择或拖入该文件".to_string(),
+            );
+        }
         let p = Path::new(&path);
         if !p.exists() {
             return Ok(DocumentProbeResult {
@@ -648,7 +713,7 @@ pub async fn probe_document_info(path: String) -> Result<DocumentProbeResult, St
         })
     })
     .await
-    .map_err(|error| format!("probe task failed: {error}"))?
+    .map_err(|error| format!("文档信息探测任务失败：{error}"))?
 }
 
 #[tauri::command]
@@ -695,5 +760,57 @@ pub async fn probe_file_times(paths: Vec<String>) -> Result<Vec<FileTimeInfo>, S
     })
     .await
     .map(|result| Ok(result))
-    .map_err(|error| format!("probe file times task failed: {error}"))?
+    .map_err(|error| format!("文件时间读取任务失败：{error}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 授权登记的键必须能跨"不同写法指向同一文件"稳定匹配，
+    /// 否则用户在对话框选中后探测会被误拒（功能回归）。
+    #[test]
+    fn authorized_path_is_accepted_regardless_of_notation() {
+        let dir = std::env::temp_dir().join(format!("printassist-auth-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let file = dir.join("probe-target.pdf");
+        std::fs::write(&file, b"%PDF-1.4").expect("write temp file");
+        let text = file.to_string_lossy().to_string();
+
+        authorize_paths(&[text.clone()]);
+
+        assert!(is_path_authorized(&text), "登记后的原始写法必须通过");
+        // 正斜杠写法在 Windows 上指向同一文件，规范化后应等价。
+        let slash_form = text.replace('\\', "/");
+        assert!(
+            is_path_authorized(&slash_form),
+            "同一文件的斜杠写法不应被拒绝"
+        );
+        // 大小写不同同样指向同一文件。
+        assert!(
+            is_path_authorized(&text.to_uppercase()),
+            "同一文件的大小写变体不应被拒绝"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 未登记路径必须被拒绝：这是 Issue #11-1 的核心约束。
+    #[test]
+    fn unregistered_path_is_rejected() {
+        let unauthorized = std::env::temp_dir()
+            .join(format!("printassist-never-{}", std::process::id()))
+            .join("hosts");
+        assert!(!is_path_authorized(&unauthorized.to_string_lossy()));
+    }
+
+    /// 规范化键须剥离 Windows verbatim 前缀，避免同一文件产生两个键。
+    #[test]
+    fn normalize_strips_verbatim_prefix() {
+        let raw = r"\\?\C:\Windows\System32\drivers\etc\hosts";
+        let expected = normalize_path_key(r"C:\Windows\System32\drivers\etc\hosts");
+        // hosts 一定存在，两条路径都走 canonicalize 分支。
+        assert_eq!(normalize_path_key(raw), expected);
+        assert!(!expected.starts_with(r"\\?\"));
+    }
 }
