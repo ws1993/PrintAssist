@@ -132,6 +132,43 @@ impl ExcelPageOptions {
     }
 }
 
+/// PowerPoint 讲义版面：每张纸输出几张幻灯片。
+///
+/// 直接映射到 COM `Presentation.PrintOptions.OutputType`（`PpPrintOutputType`）：
+/// `Slides` = 1（幻灯片原样，历史默认），`TwoPerPage` = 2（`ppPrintOutputTwoSlideHandouts`）。
+/// 导出 PDF 时同值透传给 `ExportAsFixedFormat` 的 `OutputType` 参数，
+/// 因此预览与实际打印共用同一个版面定义。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PptLayout {
+    /// 每页 1 张幻灯片（原样输出）。
+    #[default]
+    Slides,
+    /// 每页 2 张幻灯片（讲义 handout）。
+    TwoPerPage,
+}
+
+impl PptLayout {
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "twoPerPage" => Self::TwoPerPage,
+            _ => Self::Slides,
+        }
+    }
+
+    pub fn is_default(&self) -> bool {
+        matches!(self, Self::Slides)
+    }
+
+    /// COM `PpPrintOutputType` 数值（本机 Office 16.0 类型库实测）。
+    pub fn output_type_code(&self) -> i32 {
+        match self {
+            Self::Slides => 1,
+            Self::TwoPerPage => 2,
+        }
+    }
+}
+
 pub fn detect_document_kind(path: &Path) -> DocumentKind {
     match path
         .extension()
@@ -199,5 +236,20 @@ mod tests {
         assert!(ExcelPageOptions::default().is_original());
         assert!(!ExcelPageOptions::from_strings("fitAllColumns", "original").is_original());
         assert!(!ExcelPageOptions::from_strings("original", "landscape").is_original());
+    }
+
+    #[test]
+    fn parses_ppt_layout_with_safe_fallback_and_com_codes() {
+        assert_eq!(PptLayout::parse("twoPerPage"), PptLayout::TwoPerPage);
+        assert_eq!(PptLayout::parse("slides"), PptLayout::Slides);
+        assert_eq!(PptLayout::parse("weird"), PptLayout::Slides);
+        assert_eq!(PptLayout::parse(""), PptLayout::Slides);
+
+        assert!(PptLayout::default().is_default());
+        assert!(!PptLayout::TwoPerPage.is_default());
+
+        // 与 Office 类型库 PpPrintOutputType 一致：slides=1、twoSlideHandouts=2。
+        assert_eq!(PptLayout::Slides.output_type_code(), 1);
+        assert_eq!(PptLayout::TwoPerPage.output_type_code(), 2);
     }
 }

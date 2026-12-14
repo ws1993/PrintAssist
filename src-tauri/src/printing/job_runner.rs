@@ -9,7 +9,7 @@ use crate::documents::pdf_pages::extract_pages_to_temp_pdf;
 #[cfg(windows)]
 use crate::documents::print_shell::print_file_to_printer;
 use crate::documents::{
-    detect_document_kind, DocumentKind, ExcelPageOptions, PageScaleMode, PrintSides,
+    detect_document_kind, DocumentKind, ExcelPageOptions, PageScaleMode, PptLayout, PrintSides,
 };
 use crate::printers;
 
@@ -111,6 +111,13 @@ fn print_item_windows(
         ExcelPageOptions::default()
     };
 
+    // PowerPoint 版面只对 PPT 生效，其它类型归一为默认，避免无谓走 PDF 回退。
+    let ppt_layout = if kind == DocumentKind::PowerPoint {
+        PptLayout::parse(&item.settings.ppt_layout)
+    } else {
+        PptLayout::default()
+    };
+
     match kind {
         DocumentKind::Image => crate::documents::image_print::print_image_to_printer(
             path,
@@ -135,6 +142,7 @@ fn print_item_windows(
                 sides,
                 paper_source,
                 scale_mode,
+                false,
             )
         }
 
@@ -154,6 +162,7 @@ fn print_item_windows(
                     sides,
                     scale_mode,
                     ExcelPageOptions::default(),
+                    PptLayout::default(),
                     "Word 双面、纸盒或页面缩放打印需要 PDF 路径",
                 );
             }
@@ -178,6 +187,7 @@ fn print_item_windows(
                         sides,
                         scale_mode,
                         ExcelPageOptions::default(),
+                        PptLayout::default(),
                         &office_error,
                     )
                 }
@@ -189,10 +199,13 @@ fn print_item_windows(
                 || sides != PrintSides::Simplex
                 || paper_source.is_some()
                 || scale_mode != PageScaleMode::Fit
+                || !ppt_layout.is_default()
             {
                 // Custom ranges, duplex, paper source and exact GDI scaling require the PDF path.
                 let reason = if custom_range {
                     "自定义页码"
+                } else if !ppt_layout.is_default() {
+                    "PPT 讲义版面需要 PDF 路径"
                 } else {
                     "Excel/PPT 双面、纸盒或页面缩放打印需要 PDF 路径"
                 };
@@ -205,6 +218,7 @@ fn print_item_windows(
                     sides,
                     scale_mode,
                     excel_options,
+                    ppt_layout,
                     reason,
                 );
             }
@@ -228,6 +242,7 @@ fn print_item_windows(
                     sides,
                     scale_mode,
                     excel_options,
+                    ppt_layout,
                     &office_error,
                 ),
             }
@@ -268,6 +283,7 @@ fn print_pdf_preserving_orientation(
     sides: PrintSides,
     paper_source: Option<u16>,
     scale_mode: PageScaleMode,
+    handout: bool,
 ) -> Result<(), String> {
     crate::documents::pdf_print::print_pdf_to_printer(
         pdf_path,
@@ -276,6 +292,7 @@ fn print_pdf_preserving_orientation(
         sides,
         paper_source,
         scale_mode,
+        handout,
     )
 }
 
@@ -289,6 +306,7 @@ fn fallback_office_via_pdf(
     sides: PrintSides,
     scale_mode: PageScaleMode,
     excel_options: ExcelPageOptions,
+    ppt_layout: PptLayout,
     prior_error: &str,
 ) -> Result<(), String> {
     let printer = item.settings.printer_name.as_str();
@@ -308,9 +326,12 @@ fn fallback_office_via_pdf(
                     "{prior_error}；Office 转 PDF 失败：{convert_error}；双面打印无法使用关联程序回退"
                 ));
             }
-            if !excel_options.is_original() || scale_mode != PageScaleMode::Fit {
+            if !excel_options.is_original()
+                || scale_mode != PageScaleMode::Fit
+                || !ppt_layout.is_default()
+            {
                 return Err(format!(
-                    "{prior_error}；Office 转 PDF 失败：{convert_error}；自定义缩放或方向无法使用关联程序回退"
+                    "{prior_error}；Office 转 PDF 失败：{convert_error}；自定义缩放、方向或 PPT 版面无法使用关联程序回退"
                 ));
             }
             if !item.allow_association_fallback {
@@ -344,7 +365,15 @@ fn fallback_office_via_pdf(
         pdf_path
     };
 
-    print_pdf_preserving_orientation(&pdf_path, printer, copies, sides, paper_source, scale_mode)
+    print_pdf_preserving_orientation(
+        &pdf_path,
+        printer,
+        copies,
+        sides,
+        paper_source,
+        scale_mode,
+        !ppt_layout.is_default(),
+    )
 }
 
 fn validate_printer_capabilities(item: &PrintQueueItemPayload) -> Result<(), String> {

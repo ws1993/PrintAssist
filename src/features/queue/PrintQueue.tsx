@@ -56,10 +56,12 @@ import {
   resolvePaperSourceAvailability,
   supportsDuplexForKind,
   supportsExcelPageOptions,
+  supportsPptLayout,
   type ExcelOrientation,
   type ExcelScaleMode,
   type FileSettingsOverride,
   type PageScaleMode,
+  type PptLayout,
   type PrintSettings,
 } from '../../domain/printSettings';
 import type { SystemPrinter } from '../../shared/contracts/printer';
@@ -265,6 +267,16 @@ export function PrintQueue({
       targetIds.filter((id) => {
         const item = items.find((candidate) => candidate.id === id);
         return supportsExcelPageOptions(item?.kind);
+      }),
+    [targetIds, items],
+  );
+
+  // 批量 PPT 版面仅作用于勾选的演示文稿
+  const pptTargetIds = useMemo(
+    () =>
+      targetIds.filter((id) => {
+        const item = items.find((candidate) => candidate.id === id);
+        return supportsPptLayout(item?.kind);
       }),
     [targetIds, items],
   );
@@ -731,6 +743,36 @@ export function PrintQueue({
                   </div>
                 )}
 
+                {/* PowerPoint 版面（仅勾选项含 PPT 时展示） */}
+                {pptTargetIds.length > 0 && (
+                  <div className="batch-pop-section">
+                    <div className="batch-pop-label">
+                      PPT 版面（作用于 {pptTargetIds.length} 个演示文稿）
+                    </div>
+                    <div className="batch-pop-btns">
+                      {(
+                        [
+                          { mode: 'slides', label: '每页 1 张' },
+                          { mode: 'twoPerPage', label: '每页 2 张' },
+                        ] as const
+                      ).map((option) => (
+                        <button
+                          key={option.mode}
+                          type="button"
+                          className="btn-batch-pop"
+                          onClick={() => {
+                            onBatchUpdateOverride(pptTargetIds, {
+                              pptLayout: option.mode as PptLayout,
+                            });
+                          }}
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {/* 批量份数设置 */}
                 <div className="batch-pop-section">
                   <div className="batch-pop-label">打印份数</div>
@@ -1002,6 +1044,10 @@ export function PrintQueue({
                   isExcelItem &&
                   item.override.excelOrientation !== undefined &&
                   item.override.excelOrientation !== 'original';
+                const hasPptLayout =
+                  supportsPptLayout(item.kind) &&
+                  item.override.pptLayout !== undefined &&
+                  item.override.pptLayout !== 'slides';
                 const excelSummaryParts: string[] = [];
                 if (hasExcelScale) {
                   excelSummaryParts.push(describeExcelScaleMode(item.override.excelScaleMode));
@@ -1176,6 +1222,15 @@ export function PrintQueue({
                             📊 {excelSummaryParts.join(' · ')}
                           </span>
                         )}
+                        {hasPptLayout && (
+                          <span
+                            className="quick-chip active-override"
+                            onClick={() => onOpenSettings(item.id)}
+                            title="点击在抽屉中调整 PPT 版面"
+                          >
+                            🖼 每页 2 张
+                          </span>
+                        )}
                         <span
                           className={`quick-chip ${isRangeOverridden ? 'active-override' : ''}`}
                           onClick={() => onOpenSettings(item.id)}
@@ -1192,7 +1247,7 @@ export function PrintQueue({
                         (isPaperSourceOverridden && itemPaperSourceAvailability.enabled) ||
                         isPageScaleOverridden ||
                         hasExcelScale ||
-                        hasExcelOrientation
+                        hasExcelOrientation || hasPptLayout
                           ? '⚡ 含有独立覆盖'
                           : '· 继承公共设置'}
                       </span>

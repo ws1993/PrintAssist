@@ -4,6 +4,7 @@ import type {
   ExcelScaleMode,
   FlipMode,
   PageScaleMode,
+  PptLayout,
   SidesMode,
 } from '../../domain/printSettings';
 
@@ -23,6 +24,8 @@ export interface ResolvedPrintSettingsPayload {
   excelScaleMode: ExcelScaleMode;
   /** Excel 源文档方向（original / landscape / portrait） */
   excelOrientation: ExcelOrientation;
+  /** PowerPoint 讲义版面（slides / twoPerPage） */
+  pptLayout: PptLayout;
 }
 
 export interface PrintQueueItemPayload {

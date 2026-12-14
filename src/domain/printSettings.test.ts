@@ -3,6 +3,7 @@ import {
   createDefaultGlobalSettings,
   buildPaperSourceChoices,
   describePaperSource,
+  describePptLayout,
   isAutomaticPaperSource,
   GLOBAL_SETTINGS_STORAGE_KEY,
   mergePrintSettings,
@@ -12,6 +13,7 @@ import {
   resolvePaperSourceChoiceCode,
   sanitizeSettingsForPrinter,
   supportsExcelPageOptions,
+  supportsPptLayout,
   type PrintSettings,
 } from './printSettings';
 import type { SystemPrinter } from '../shared/contracts/printer';
@@ -302,5 +304,28 @@ describe('页面缩放与 Excel 排版', () => {
     for (const kind of ['pdf', 'word', 'powerpoint', 'image', 'text']) {
       expect(supportsExcelPageOptions(kind)).toBe(false);
     }
+  });
+
+  it('PPT 版面仅对演示文稿可用，其它类型不展示', () => {
+    expect(supportsPptLayout('powerpoint')).toBe(true);
+    for (const kind of ['pdf', 'word', 'excel', 'image', 'text']) {
+      expect(supportsPptLayout(kind)).toBe(false);
+    }
+    expect(supportsPptLayout(undefined)).toBe(false);
+  });
+
+  it('PPT 版面文案与单文件覆盖合并', () => {
+    expect(describePptLayout('twoPerPage')).toBe('每页 2 张');
+    expect(describePptLayout('slides')).toBe('每页 1 张');
+    expect(describePptLayout(undefined)).toBe('每页 1 张');
+
+    // 版面是单文件级覆盖：不进公共默认，不覆盖时等同于「每页 1 张」。
+    const globalSettings: PrintSettings = { ...fallback };
+    expect(mergePrintSettings(globalSettings, {}).pageScaleMode).toBe(
+      globalSettings.pageScaleMode,
+    );
+    expect(mergePrintSettings(globalSettings, { pptLayout: 'twoPerPage' }).pageScaleMode).toBe(
+      globalSettings.pageScaleMode,
+    );
   });
 });

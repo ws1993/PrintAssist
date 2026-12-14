@@ -9,6 +9,7 @@ export type FlipMode = 'longEdge' | 'shortEdge';
 export type PageScaleMode = 'fit' | 'actual' | 'shrink';
 export type ExcelScaleMode = 'original' | 'fitSheet' | 'fitAllColumns' | 'fitAllRows';
 export type ExcelOrientation = 'original' | 'landscape' | 'portrait';
+export type PptLayout = 'slides' | 'twoPerPage';
 
 export interface PrintSettings {
   printerName: string;
@@ -36,6 +37,8 @@ export interface FileSettingsOverride {
   excelScaleMode?: ExcelScaleMode;
   /** Excel 源文档级方向（仅 excel 类型生效） */
   excelOrientation?: ExcelOrientation;
+  /** PowerPoint 讲义版面（仅 ppt 类型生效） */
+  pptLayout?: PptLayout;
 }
 
 export function createDefaultGlobalSettings(printerName = ''): PrintSettings {
@@ -516,6 +519,15 @@ export function resolvePageScaleAvailability(kind?: string): PageScaleAvailabili
 
 export function supportsExcelPageOptions(kind?: string): boolean {
   return kind === 'excel';
+}
+
+/** PowerPoint 讲义版面只对 PPT 生效；其它类型不展示、也不透传。 */
+export function supportsPptLayout(kind?: string): boolean {
+  return kind === 'powerpoint';
+}
+
+export function describePptLayout(layout?: PptLayout): string {
+  return layout === 'twoPerPage' ? '每页 2 张' : '每页 1 张';
 }
 
 export function describePageScaleMode(mode: PageScaleMode): string {

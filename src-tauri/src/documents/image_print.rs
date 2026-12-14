@@ -65,6 +65,7 @@ pub fn print_image_to_printer(
         sides,
         paper_source,
         PageScaleMode::Fit,
+        false,
     )
 }
 
@@ -98,6 +99,9 @@ pub fn query_printer_logical_dpi(printer_name: &str) -> Result<u32, String> {
     Ok(dpi as u32)
 }
 
+/// 讲义版面：每张纸并排放几张。
+pub const HANDOUT_PAGES_PER_SHEET: usize = 2;
+
 /// Prints one or more already-decoded pages in a single print job.
 ///
 /// The rendered pixels already have their final visual orientation. The
@@ -110,6 +114,7 @@ pub fn print_decoded_pages(
     sides: PrintSides,
     paper_source: Option<u16>,
     scale_mode: PageScaleMode,
+    handout: bool,
 ) -> Result<(), String> {
     if pages.is_empty() {
         return Err("没有可打印的页面".to_string());
@@ -120,7 +125,14 @@ pub fn print_decoded_pages(
 
     let copy_count = copies.max(1);
     for _ in 0..copy_count {
-        print_decoded_pages_once(pages, printer_name, sides, paper_source, scale_mode)?;
+        print_decoded_pages_once(
+            pages,
+            printer_name,
+            sides,
+            paper_source,
+            scale_mode,
+            handout,
+        )?;
     }
     Ok(())
 }
@@ -288,6 +300,7 @@ fn print_decoded_pages_once(
     sides: PrintSides,
     paper_source: Option<u16>,
     scale_mode: PageScaleMode,
+    handout: bool,
 ) -> Result<(), String> {
     let printer_wide = os_str_to_wide(OsStr::new(printer_name));
     let mut printer_handle = HANDLE::default();
@@ -297,13 +310,20 @@ fn print_decoded_pages_once(
     }
     let _printer_guard = PrinterGuard(printer_handle);
 
+    let sheet_groups: Vec<&[DecodedImage]> = if handout {
+        pages.chunks(HANDOUT_PAGES_PER_SHEET).collect()
+    } else {
+        pages.chunks(1).collect()
+    };
+    let (first_sheet_width, first_sheet_height) = sheet_dimensions(sheet_groups[0]);
+
     let mut base_devmode = query_devmode(printer_handle, &printer_wide)?;
     let mut page_devmode = prepare_page_devmode(
         printer_handle,
         &printer_wide,
         &base_devmode,
-        pages[0].width,
-        pages[0].height,
+        first_sheet_width,
+        first_sheet_height,
         sides,
         paper_source,
     )?;
@@ -336,15 +356,16 @@ fn print_decoded_pages_once(
     }
 
     let page_result = (|| {
-        for page in pages {
-            // Select the matching printer coordinate system. Pixels are
-            // already visually correct and are never rotated here.
+        for group in &sheet_groups {
+            // Sheet aspect decides the printer coordinate system: two slides
+            // side by side are wider than tall, so the sheet prints landscape.
+            let (sheet_width, sheet_height) = sheet_dimensions(group);
             page_devmode = prepare_page_devmode(
                 printer_handle,
                 &printer_wide,
                 &base_devmode,
-                page.width,
-                page.height,
+                sheet_width,
+                sheet_height,
                 sides,
                 paper_source,
             )?;
@@ -356,7 +377,11 @@ fn print_decoded_pages_once(
             if unsafe { StartPage(hdc) } <= 0 {
                 return Err("StartPage 失败".to_string());
             }
-            draw_image_on_page(hdc, page, scale_mode)?;
+            if handout {
+                draw_handout_sheet(hdc, group)?;
+            } else {
+                draw_image_on_page(hdc, &group[0], scale_mode)?;
+            }
             if unsafe { EndPage(hdc) } <= 0 {
                 return Err("EndPage 失败".to_string());
             }
@@ -955,6 +980,64 @@ fn query_printer_page_metrics(hdc: HDC) -> Result<PrinterPageMetrics, String> {
     })
 }
 
+/// 两页并排时整张纸的合成尺寸：宽度相加，高度取高者。
+///
+/// 这个尺寸只用于选出匹配的打印机坐标系（横向/纵向），不参与像素运算。
+fn sheet_dimensions(group: &[DecodedImage]) -> (u32, u32) {
+    let width = group
+        .iter()
+        .map(|page| page.width as u64)
+        .sum::<u64>()
+        .min(u64::from(u32::MAX)) as u32;
+    let height = group.iter().map(|page| page.height).max().unwrap_or(1);
+    (width.max(1), height.max(1))
+}
+
+/// 把一组页面并排画进同一张纸的等宽单元格（讲义版面）。
+///
+/// 每格内部固定按「适合页面」等比缩放居中：并排场景下逐页 1:1 物理尺寸
+/// 既会裁切也无意义，界面在选定讲义版面时同步禁用「页面缩放」。
+/// 页数为奇数时末页留在左侧一格，与 Acrobat / PowerPoint 讲义一致。
+fn draw_handout_sheet(hdc: HDC, group: &[DecodedImage]) -> Result<(), String> {
+    let metrics = query_printer_page_metrics(hdc)?;
+    for (index, page) in group.iter().enumerate() {
+        blit_image(
+            hdc,
+            page,
+            handout_cell_rect(
+                metrics.printable_width,
+                metrics.printable_height,
+                index,
+                page.width,
+                page.height,
+            ),
+        )?;
+    }
+    Ok(())
+}
+
+/// 第 `index` 格在可打印区内的目标矩形（纯函数，便于单测）。
+///
+/// 格子等宽铺满可打印区，每页在自己的格子里按「适合页面」等比缩放居中。
+pub fn handout_cell_rect(
+    printable_width: u32,
+    printable_height: u32,
+    index: usize,
+    page_width: u32,
+    page_height: u32,
+) -> RECT {
+    let cell_width = (printable_width / HANDOUT_PAGES_PER_SHEET as u32).max(1);
+    let cell_height = printable_height.max(1);
+    let cell = compute_destination_rect(cell_width, cell_height, page_width, page_height);
+    let offset_x = index.min(HANDOUT_PAGES_PER_SHEET - 1) as i32 * cell_width as i32;
+    RECT {
+        left: cell.left + offset_x,
+        top: cell.top,
+        right: cell.right + offset_x,
+        bottom: cell.bottom,
+    }
+}
+
 fn draw_image_on_page(
     hdc: HDC,
     image: &DecodedImage,
@@ -968,7 +1051,10 @@ fn draw_image_on_page(
         image.physical_size_inches,
         scale_mode,
     );
+    blit_image(hdc, image, dest)
+}
 
+fn blit_image(hdc: HDC, image: &DecodedImage, dest: RECT) -> Result<(), String> {
     let hbitmap = create_dib_bitmap(hdc, image)?;
     let _bitmap_guard = BitmapGuard(hbitmap);
 
@@ -1473,5 +1559,45 @@ mod tests {
         assert_eq!(rect.top, legacy.top);
         assert_eq!(rect.right, legacy.right);
         assert_eq!(rect.bottom, legacy.bottom);
+    }
+
+    #[test]
+    fn handout_cells_split_printable_area_side_by_side() {
+        let metrics = a4_metrics_with_margins();
+        // 两张方图放进左右两格：各占半宽，垂直居中，两格互不重叠。
+        let left = handout_cell_rect(
+            metrics.printable_width,
+            metrics.printable_height,
+            0,
+            1000,
+            1000,
+        );
+        let right = handout_cell_rect(
+            metrics.printable_width,
+            metrics.printable_height,
+            1,
+            1000,
+            1000,
+        );
+
+        let half = (metrics.printable_width / 2) as i32;
+        assert!(left.right <= half, "左格不得越过中线: {left:?}");
+        assert!(right.left >= half, "右格必须从中线起: {right:?}");
+        assert_eq!(left.right - left.left, right.right - right.left);
+        assert_eq!((left.bottom - left.top), (right.bottom - right.top));
+    }
+
+    #[test]
+    fn handout_sheet_dimension_doubles_width_and_keeps_tallest_page() {
+        let page = |width: u32, height: u32| DecodedImage {
+            width,
+            height,
+            pixels: Vec::new(),
+            physical_size_inches: None,
+        };
+        let group = [page(1600, 900), page(1200, 1000)];
+        let (width, height) = sheet_dimensions(&group);
+        assert_eq!(width, 2800);
+        assert_eq!(height, 1000);
     }
 }

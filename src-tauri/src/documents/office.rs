@@ -262,8 +262,8 @@ fn convert_powerpoint_to_pdf(absolute_input: &str, output_text: &str) -> Result<
 
     let application = DispatchObject::create_application("PowerPoint.Application")?;
     let result = (|| {
-        let _ = application.put_i32_property("Visible", 0);
-
+        // PowerPoint 没有真正的不可见自动化：写 Visible=0 只会被忽略或报错，
+        // 这里不设可见性，靠 Open 的 WithWindow=false 让文档窗口不出现。
         let presentations = application.get_object_property("Presentations")?;
         let presentation_variant = presentations.call(
             "Open",
@@ -276,11 +276,29 @@ fn convert_powerpoint_to_pdf(absolute_input: &str, output_text: &str) -> Result<
         )?;
         let presentation = DispatchObject::from_variant(&presentation_variant)?;
 
-        // ExportAsFixedFormat(Path, FixedFormatType=ppFixedFormatTypePDF=2)
-        let export_result = presentation.call_unit(
-            "ExportAsFixedFormat",
-            vec![VARIANT::from(output_text), VARIANT::from(2_i32)],
+        // 首选 SaveAs(ppSaveAsPDF=32)：受支持的 Office 版本都可用，本机实测约 2 秒。
+        // 不用 ExportAsFixedFormat 打头：本机 Office 16.0 实测它要求第 8 个可选参数
+        // PrintRange 必须是对象（VBScript 传 Nothing 才通过），否则返回
+        // DISP_E_TYPEMISMATCH，而 windows crate 没有构造该空对象的公开通道。
+        // 两条通道都只产出「每页一张幻灯片」的 PDF，讲义拼版由打印链路自行完成。
+        let save_result = presentation.call_unit(
+            "SaveAs",
+            vec![VARIANT::from(output_text), VARIANT::from(32_i32)],
         );
+        let export_result = match save_result {
+            Ok(()) => Ok(()),
+            Err(save_error) => {
+                let _ = std::fs::remove_file(output_text);
+                presentation
+                    .call_unit(
+                        "ExportAsFixedFormat",
+                        vec![VARIANT::from(output_text), VARIANT::from(2_i32)],
+                    )
+                    .map_err(|export_error| {
+                        format!("SaveAs 导出 PDF 失败：{save_error}；改用 ExportAsFixedFormat 也失败：{export_error}")
+                    })
+            }
+        };
 
         let _ = presentation.call_unit("Close", Vec::new());
         export_result
@@ -288,4 +306,41 @@ fn convert_powerpoint_to_pdf(absolute_input: &str, output_text: &str) -> Result<
 
     let _ = application.call_unit("Quit", Vec::new());
     result.map_err(|error| format!("PowerPoint 转 PDF 失败：{error}"))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// 真机验证：PowerPoint 必须能导出可加载的 PDF（SaveAs 为主通道，
+    /// ExportAsFixedFormat 只作兜底）。
+    ///
+    /// 依赖本机桌面版 PowerPoint 与一份样例演示文稿，故标记 `#[ignore]`：
+    /// `PRINTASSIST_PPT_FIXTURE=C:\path\sample.pptx cargo test -- --ignored exports_powerpoint_pdf`
+    #[test]
+    #[ignore = "需要本机 Office 与 PRINTASSIST_PPT_FIXTURE 样例文件"]
+    fn exports_powerpoint_pdf() {
+        let fixture = match std::env::var("PRINTASSIST_PPT_FIXTURE") {
+            Ok(value) if !value.trim().is_empty() => std::path::PathBuf::from(value),
+            _ => {
+                eprintln!("跳过：未设置 PRINTASSIST_PPT_FIXTURE");
+                return;
+            }
+        };
+        assert!(fixture.is_file(), "样例文件不存在：{}", fixture.display());
+
+        let pdf = convert_office_to_pdf_with_options(
+            &fixture,
+            DocumentKind::PowerPoint,
+            ExcelPageOptions::default(),
+        )
+        .expect("PowerPoint 导出 PDF 失败");
+        let pages = lopdf::Document::load(&pdf)
+            .expect("加载导出 PDF 失败")
+            .get_pages()
+            .len();
+        let _ = std::fs::remove_file(&pdf);
+
+        assert!(pages > 0, "导出的 PDF 没有页面");
+    }
 }

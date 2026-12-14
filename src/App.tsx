@@ -47,7 +47,9 @@ import {
   resolvePaperSourceAvailability,
   sanitizeSettingsForPrinter,
   supportsExcelPageOptions,
+  supportsPptLayout,
   type FileSettingsOverride,
+  type PptLayout,
   type PrintSettings,
 } from './domain/printSettings';
 import {
@@ -400,12 +402,19 @@ export function App() {
     });
     const effectivePaperSource = paperSourceAvailability.enabled ? resolved.paperSource : null;
     const pageScaleAvailability = resolvePageScaleAvailability(item.kind);
-    const effectivePageScaleMode = pageScaleAvailability.enabled ? resolved.pageScaleMode : 'fit';
     const isExcel = supportsExcelPageOptions(item.kind);
     const effectiveExcelScaleMode = isExcel ? (override.excelScaleMode ?? 'original') : 'original';
     const effectiveExcelOrientation = isExcel
       ? (override.excelOrientation ?? 'original')
       : 'original';
+    const effectivePptLayout: PptLayout = supportsPptLayout(item.kind)
+      ? (override.pptLayout ?? 'slides')
+      : 'slides';
+    // 讲义版面每格固定按「适合页面」排布，因此页面缩放归一为 fit。
+    const effectivePageScaleMode =
+      pageScaleAvailability.enabled && effectivePptLayout === 'slides'
+        ? resolved.pageScaleMode
+        : 'fit';
     if (resolved.pageRange.mode === 'custom') {
       const parseResult = parsePageRangeExpression(
         resolved.pageRange.expression,
@@ -433,6 +442,7 @@ export function App() {
         pageScaleMode: effectivePageScaleMode,
         excelScaleMode: effectiveExcelScaleMode,
         excelOrientation: effectiveExcelOrientation,
+        pptLayout: effectivePptLayout,
       },
     };
   };

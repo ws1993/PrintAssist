@@ -22,6 +22,7 @@ import {
   FileSpreadsheet,
   FileText,
   Maximize2,
+  Presentation,
   Printer,
   RotateCw,
 } from 'lucide-react';
@@ -37,6 +38,7 @@ import type {
   FileSettingsOverride,
   FlipMode,
   PageScaleMode,
+  PptLayout,
   PrintSettings,
   SidesMode,
 } from '../../domain/printSettings';
@@ -48,6 +50,7 @@ import {
   resolvePaperSourceAvailability,
   resolvePaperSourceChoiceCode,
   supportsExcelPageOptions,
+  supportsPptLayout,
 } from '../../domain/printSettings';
 import type { SystemPrinter } from '../../shared/contracts/printer';
 import type { PaperSourceLabelMap } from '../../domain/paperSourceLabels';
@@ -96,12 +99,15 @@ export function FileSettingsDrawer({
   const [pageScaleMode, setPageScaleMode] = useState<PageScaleMode>('fit');
   const [excelScaleMode, setExcelScaleMode] = useState<ExcelScaleMode>('original');
   const [excelOrientation, setExcelOrientation] = useState<ExcelOrientation>('original');
+  const [pptLayout, setPptLayout] = useState<PptLayout>('slides');
   const [copies, setCopies] = useState(1);
   const [pageExpression, setPageExpression] = useState('');
   const [rangeQuickMode, setRangeQuickMode] = useState<'all' | 'odd' | 'even' | 'custom'>('all');
   const [previewPage, setPreviewPage] = useState<number | null>(null);
 
   const isExcel = supportsExcelPageOptions(item?.kind);
+  const isPpt = supportsPptLayout(item?.kind);
+  const isHandoutLayout = isPpt && pptLayout === 'twoPerPage';
   const pageScaleAvailability = resolvePageScaleAvailability(item?.kind);
 
   const {
@@ -178,6 +184,7 @@ export function FileSettingsDrawer({
     setPageScaleMode(pageScaleAvailability.enabled ? merged.pageScaleMode : 'fit');
     setExcelScaleMode(isExcel ? (item.override.excelScaleMode ?? 'original') : 'original');
     setExcelOrientation(isExcel ? (item.override.excelOrientation ?? 'original') : 'original');
+    setPptLayout(isPpt ? (item.override.pptLayout ?? 'slides') : 'slides');
     setCopies(merged.copies);
 
     const hasCustomRange = item.override.pageRange?.mode === 'custom';
@@ -205,7 +212,7 @@ export function FileSettingsDrawer({
   // 打开新文件或调整 Excel 排版时关闭放大弹窗，避免停留在旧页码。
   useEffect(() => {
     setPreviewPage(null);
-  }, [item?.id, excelScaleMode, excelOrientation]);
+  }, [item?.id, excelScaleMode, excelOrientation, pptLayout]);
 
   const selectionState = useMemo(() => {
     if (!useCustomPages) {
@@ -318,6 +325,9 @@ export function FileSettingsDrawer({
       if (excelOrientation !== 'original') {
         nextOverride.excelOrientation = excelOrientation;
       }
+    }
+    if (isPpt && pptLayout !== 'slides') {
+      nextOverride.pptLayout = pptLayout;
     }
     if (useCustomPages) {
       const parseResult = parsePageRangeExpression(
@@ -459,6 +469,39 @@ export function FileSettingsDrawer({
 
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
               切换后下方页面预览与总页数会自动重新分页，避免宽表被拆到多页。
+            </Typography.Text>
+          </div>
+        )}
+
+        {isPpt && (
+          <div className="drawer-section-box">
+            <div className="drawer-field-head">
+              <div className="field-title-group">
+                <Presentation size={15} />
+                <Typography.Text strong>幻灯片版面</Typography.Text>
+              </div>
+              <Tag color="green" style={{ marginInlineEnd: 0 }}>
+                仅影响打印排布，不改原文件
+              </Tag>
+            </div>
+
+            <div className="drawer-sub-row">
+              <span className="drawer-sub-label">每张纸</span>
+              <Segmented
+                size="small"
+                value={pptLayout}
+                onChange={(value) => setPptLayout(value as PptLayout)}
+                options={[
+                  { label: '1 张幻灯片', value: 'slides' },
+                  { label: '2 张幻灯片', value: 'twoPerPage' },
+                ]}
+              />
+            </div>
+
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {isHandoutLayout
+                ? '两页并排输出、张数减半；预览仍按单张幻灯片显示，页面缩放固定为「适合页面」。'
+                : '按幻灯片原本的方式一页一张输出。'}
             </Typography.Text>
           </div>
         )}
@@ -740,11 +783,11 @@ export function FileSettingsDrawer({
             <Switch
               checked={useCustomPageScale}
               onChange={setUseCustomPageScale}
-              disabled={!pageScaleAvailability.enabled}
+              disabled={!pageScaleAvailability.enabled || isHandoutLayout}
             />
           </div>
           <Radio.Group
-            disabled={!useCustomPageScale || !pageScaleAvailability.enabled}
+            disabled={!useCustomPageScale || !pageScaleAvailability.enabled || isHandoutLayout}
             value={pageScaleMode}
             onChange={(event) => setPageScaleMode(event.target.value as PageScaleMode)}
           >

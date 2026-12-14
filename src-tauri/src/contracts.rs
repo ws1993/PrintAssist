@@ -69,6 +69,10 @@ fn default_excel_option() -> String {
     "original".to_string()
 }
 
+fn default_ppt_layout() -> String {
+    "slides".to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedPrintSettingsPayload {
@@ -90,6 +94,9 @@ pub struct ResolvedPrintSettingsPayload {
     /// Excel 源文档方向：`original`（默认）/ `landscape` / `portrait`。
     #[serde(default = "default_excel_option")]
     pub excel_orientation: String,
+    /// PowerPoint 讲义版面：`slides`（默认，每页 1 张）/ `twoPerPage`（每页 2 张）。
+    #[serde(default = "default_ppt_layout")]
+    pub ppt_layout: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -232,10 +239,34 @@ mod tests {
         assert_eq!(payload.page_scale_mode, "fit");
         assert_eq!(payload.excel_scale_mode, "original");
         assert_eq!(payload.excel_orientation, "original");
+        assert_eq!(payload.ppt_layout, "slides");
 
         let serialized = serde_json::to_value(&payload).expect("payload should serialize");
         assert_eq!(serialized["pageScaleMode"], "fit");
         assert_eq!(serialized["excelScaleMode"], "original");
         assert_eq!(serialized["excelOrientation"], "original");
+        assert_eq!(serialized["pptLayout"], "slides");
+    }
+
+    #[test]
+    fn roundtrips_two_per_page_ppt_layout() {
+        let legacy_json = serde_json::json!({
+            "printerName": "Office Printer",
+            "colorMode": "monochrome",
+            "sidesMode": "simplex",
+            "flipMode": "longEdge",
+            "copies": 1,
+            "pageRangeMode": "all",
+            "pageRangeExpression": "",
+            "paperSource": null,
+            "pptLayout": "twoPerPage"
+        });
+
+        let payload: ResolvedPrintSettingsPayload =
+            serde_json::from_value(legacy_json).expect("payload should deserialize");
+        assert_eq!(payload.ppt_layout, "twoPerPage");
+
+        let serialized = serde_json::to_value(&payload).expect("payload should serialize");
+        assert_eq!(serialized["pptLayout"], "twoPerPage");
     }
 }

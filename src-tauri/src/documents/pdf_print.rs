@@ -41,6 +41,7 @@ pub fn print_pdf_to_printer(
     sides: crate::documents::PrintSides,
     paper_source: Option<u16>,
     scale_mode: crate::documents::PageScaleMode,
+    handout: bool,
 ) -> Result<(), String> {
     if !file_path.exists() {
         return Err(format!("文件不存在：{}", file_path.display()));
@@ -62,6 +63,7 @@ pub fn print_pdf_to_printer(
         sides,
         paper_source,
         scale_mode,
+        handout,
     )
 }
 
@@ -334,6 +336,7 @@ mod tests {
             crate::documents::PrintSides::Simplex,
             None,
             crate::documents::PageScaleMode::Fit,
+            false,
         );
         assert!(result.is_err());
     }
