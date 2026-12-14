@@ -265,3 +265,9 @@ README 是本项目的功能契约。**功能与文档必须同源**，以下规
 ## Star 历史
 
 [![Star History Chart](https://api.star-history.com/svg?repos=ws1993/PrintAssist&type=Date&theme=light)](https://star-history.com/#ws1993/PrintAssist&Date)
+
+---
+
+## 友链
+
+- [Linux.do](https://linux.do/) — 技术交流社区
