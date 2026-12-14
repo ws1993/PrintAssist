@@ -67,13 +67,19 @@ export interface QueueState {
   manualOrder: boolean;
 }
 
+/**
+ * 默认排序规则：文件名自然排序（与资源管理器一致）。
+ * 装订场景里文件名就是装订次序，拖入即归位比按系统拖放顺序排列更符合预期。
+ */
+export const DEFAULT_QUEUE_SORT_RULE: QueueSortRule = { field: 'name', direction: 'asc' };
+
 export function createEmptyQueueState(): QueueState {
   return {
     items: [],
     isPrinting: false,
     isPaused: false,
     lastSummary: null,
-    sortRule: null,
+    sortRule: { ...DEFAULT_QUEUE_SORT_RULE },
     manualOrder: false,
   };
 }

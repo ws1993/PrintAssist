@@ -1,7 +1,7 @@
 import type { QueueItem } from './queueTypes';
 
-/** 可排序字段：文件名、文件修改时间、文件创建时间。 */
-export type QueueSortField = 'name' | 'modified' | 'created';
+/** 可排序字段：文件名、拖入顺序、文件修改时间、文件创建时间。 */
+export type QueueSortField = 'name' | 'added' | 'modified' | 'created';
 
 export type QueueSortDirection = 'asc' | 'desc';
 
@@ -108,6 +108,14 @@ export function createQueueItemComparator(
       return compareFileNames(left.path, right.path);
     }
 
+    if (rule.field === 'added') {
+      // 拖入顺序：先拖入的在前；同一时刻按文件名兜底，保证结果可复现。
+      if (left.addedAt !== right.addedAt) {
+        return directionSign * (left.addedAt - right.addedAt);
+      }
+      return compareFileNames(left.fileName, right.fileName);
+    }
+
     const leftTime = itemTimestamp(left, rule.field);
     const rightTime = itemTimestamp(right, rule.field);
 
@@ -134,6 +142,7 @@ export function sortQueueItems(items: QueueItem[], rule: QueueSortRule): QueueIt
 
 export const SORT_FIELD_LABELS: Record<QueueSortField, string> = {
   name: '文件名',
+  added: '拖入顺序',
   modified: '修改时间',
   created: '创建时间',
 };

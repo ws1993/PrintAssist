@@ -155,28 +155,6 @@ describe('queueReducer', () => {
     expect(state.items[2].override.pageRange).toBeUndefined();
   });
 
-  it('supports reordering items with move_item', () => {
-    let state = queueReducer(createEmptyQueueState(), {
-      type: 'append_files',
-      paths: ['C:\\\\docs\\\\1.pdf', 'C:\\\\docs\\\\2.pdf', 'C:\\\\docs\\\\3.pdf'],
-    });
-    const id2 = state.items[1].id;
-
-    state = queueReducer(state, {
-      type: 'move_item',
-      id: id2,
-      direction: 'up',
-    });
-    expect(state.items.map((item) => item.fileName)).toEqual(['2.pdf', '1.pdf', '3.pdf']);
-
-    state = queueReducer(state, {
-      type: 'move_item',
-      id: id2,
-      direction: 'down',
-    });
-    expect(state.items.map((item) => item.fileName)).toEqual(['1.pdf', '2.pdf', '3.pdf']);
-  });
-
   it('updates pageCount with set_item_page_count', () => {
     let state = queueReducer(createEmptyQueueState(), {
       type: 'append_files',
@@ -405,6 +383,39 @@ describe('queueReducer 排序与人工调整', () => {
     expect(state.manualOrder).toBe(false);
   });
 
+  it('默认按文件名自然排序：拖入顺序不影响装订次序', () => {
+    const state = queueReducer(createEmptyQueueState(), {
+      type: 'append_files',
+      paths: THREE_FILES,
+    });
+
+    expect(state.items.map((item) => item.fileName)).toEqual([
+      '001-封面.pdf',
+      '002-目录.pdf',
+      '003-正文.pdf',
+    ]);
+    expect(state.sortRule).toEqual({ field: 'name', direction: 'asc' });
+    expect(state.manualOrder).toBe(false);
+  });
+
+  it('默认排序下新拖入的文件自动按名称插入正确位置', () => {
+    let state = queueReducer(createEmptyQueueState(), {
+      type: 'append_files',
+      paths: ['C:\\docs\\003-正文.pdf', 'C:\\docs\\001-封面.pdf'],
+    });
+
+    state = queueReducer(state, {
+      type: 'append_files',
+      paths: ['C:\\docs\\002-目录.pdf'],
+    });
+
+    expect(state.items.map((item) => item.fileName)).toEqual([
+      '001-封面.pdf',
+      '002-目录.pdf',
+      '003-正文.pdf',
+    ]);
+  });
+
   it('apply_sort 强制覆盖此前的人工拖拽顺序', () => {
     let state = queueReducer(createEmptyQueueState(), {
       type: 'append_files',
@@ -412,13 +423,14 @@ describe('queueReducer 排序与人工调整', () => {
     });
 
     // 人工把最后一项拖到最前
+    const lastFileName = state.items[2].fileName;
     state = queueReducer(state, {
       type: 'reorder_item',
       id: state.items[2].id,
       toIndex: 0,
     });
     expect(state.manualOrder).toBe(true);
-    expect(state.items[0].fileName).toBe('002-目录.pdf');
+    expect(state.items[0].fileName).toBe(lastFileName);
 
     state = queueReducer(state, {
       type: 'apply_sort',
@@ -438,16 +450,13 @@ describe('queueReducer 排序与人工调整', () => {
       paths: THREE_FILES,
     });
 
+    const movedId = state.items[0].id;
     state = queueReducer(state, {
       type: 'reorder_item',
-      id: state.items[0].id,
+      id: movedId,
       toIndex: 2,
     });
-    expect(state.items.map((item) => item.fileName)).toEqual([
-      '001-封面.pdf',
-      '002-目录.pdf',
-      '003-正文.pdf',
-    ]);
+    expect(state.items[2].id).toBe(movedId);
     expect(state.manualOrder).toBe(true);
   });
 
@@ -486,8 +495,8 @@ describe('queueReducer 排序与人工调整', () => {
     });
     expect(state.manualOrder).toBe(false);
 
-    // 人工把第二个文件上移一位，进入人工顺序
-    state = queueReducer(state, { type: 'move_item', id: state.items[1].id, direction: 'up' });
+    // 人工把第二个文件拖到首位，进入人工顺序
+    state = queueReducer(state, { type: 'reorder_item', id: state.items[1].id, toIndex: 0 });
     expect(state.manualOrder).toBe(true);
     expect(state.items.map((item) => item.fileName)).toEqual(['b.pdf', 'a.pdf']);
 

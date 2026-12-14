@@ -36,7 +36,6 @@ export type QueueAction =
   | { type: 'pause_print' }
   | { type: 'resume_print' }
   | { type: 'retry_failed'; ids: string[] }
-  | { type: 'move_item'; id: string; direction: 'up' | 'down' };
 
 
 
@@ -316,28 +315,6 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
       }
       const targetIndex = Math.max(0, Math.min(action.toIndex, state.items.length - 1));
       if (targetIndex === currentIndex) {
-        return state;
-      }
-
-      const nextItems = [...state.items];
-      const [movedItem] = nextItems.splice(currentIndex, 1);
-      nextItems.splice(targetIndex, 0, movedItem);
-      return {
-        ...state,
-        items: nextItems,
-        manualOrder: true,
-      };
-    }
-
-    case 'move_item': {
-      const currentIndex = state.items.findIndex((item) => item.id === action.id);
-      if (currentIndex < 0) {
-        return state;
-      }
-
-      const targetIndex =
-        action.direction === 'up' ? currentIndex - 1 : currentIndex + 1;
-      if (targetIndex < 0 || targetIndex >= state.items.length) {
         return state;
       }
 

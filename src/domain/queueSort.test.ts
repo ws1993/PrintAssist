@@ -55,6 +55,37 @@ describe('sortQueueItems', () => {
   const byNameAsc: QueueSortRule = { field: 'name', direction: 'asc' };
   const byNameDesc: QueueSortRule = { field: 'name', direction: 'desc' };
 
+  it('按「拖入顺序」排列时先拖入的在前，与文件名无关', () => {
+    const items = [
+      makeItem('003-正文.pdf', { addedAt: 1_000 }),
+      makeItem('001-封面.pdf', { addedAt: 2_000 }),
+      makeItem('002-目录.pdf', { addedAt: 3_000 }),
+    ];
+
+    expect(names(sortQueueItems(items, { field: 'added', direction: 'asc' }))).toEqual([
+      '003-正文.pdf',
+      '001-封面.pdf',
+      '002-目录.pdf',
+    ]);
+    expect(names(sortQueueItems(items, { field: 'added', direction: 'desc' }))).toEqual([
+      '002-目录.pdf',
+      '001-封面.pdf',
+      '003-正文.pdf',
+    ]);
+  });
+
+  it('同一时刻拖入的文件按文件名兜底', () => {
+    const items = [
+      makeItem('003-正文.pdf', { addedAt: 1_000 }),
+      makeItem('001-封面.pdf', { addedAt: 1_000 }),
+    ];
+
+    expect(names(sortQueueItems(items, { field: 'added', direction: 'asc' }))).toEqual([
+      '001-封面.pdf',
+      '003-正文.pdf',
+    ]);
+  });
+
   it('按文件名正序与反序排列', () => {
     const items = [makeItem('003-正文.pdf'), makeItem('001-封面.pdf'), makeItem('002-目录.pdf')];
 

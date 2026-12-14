@@ -842,12 +842,16 @@ export function PrintQueue({
             >
               重排
             </button>
-            {manualOrder && sortRule && (
+            {sortRule && (
               <span
-                className="sort-manual-hint"
-                title="已手动调整顺序；点「重排」可按规则强制覆盖"
+                className={`sort-manual-hint ${manualOrder ? 'is-manual' : 'is-auto'}`}
+                title={
+                  manualOrder
+                    ? '已手动调整顺序；点「重排」可恢复按当前规则自动归位'
+                    : '自动归位：新拖入的文件按当前排序字段就位；拖拽行首手柄即切为手动'
+                }
               >
-                已手动调整
+                {manualOrder ? '手动顺序' : '自动'}
               </span>
             )}
           </div>

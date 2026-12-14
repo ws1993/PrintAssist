@@ -856,11 +856,21 @@ body {
 
 .sort-manual-hint {
   font-size: 11px;
-  color: #b45309;
-  background: #fef3c7;
   border-radius: var(--radius-sm);
   padding: 3px 7px;
   white-space: nowrap;
+}
+
+/* 手动顺序：顺序已偏离规则，用琥珀色提醒可以「重排」回到自动 */
+.sort-manual-hint.is-manual {
+  color: #b45309;
+  background: #fef3c7;
+}
+
+/* 自动归位：常态，用中性灰，不抢注意力 */
+.sort-manual-hint.is-auto {
+  color: #64748b;
+  background: #f1f5f9;
 }
 
 .btn-batch {
