@@ -18,6 +18,20 @@ export interface PageRangeParseFailure {
 }
 
 export type PageRangeParseResult = PageRangeParseSuccess | PageRangeParseFailure;
+/**
+ * 单个页码段的跨度上限。
+ *
+ * 页码表达式在界面上是**随输入实时解析**的（见 FileSettingsDrawer 的 useMemo），
+ * 因此 `1-100000000` 这类输入会在用户敲完最后一位的瞬间就展开一亿次循环，
+ * 直接把渲染线程锁死。上限在进入循环**之前**判定，保证不产生任何展开开销。
+ */
+export const MAX_PAGE_RANGE_SPAN = 10_000;
+
+/**
+ * 一次表达式展开后的总页数上限（多段合并后去重的最终规模）。
+ * 用于拦住 `1-10000,1-10000,1-10000...` 这类"每段合法、总量爆炸"的输入。
+ */
+export const MAX_PAGE_RANGE_TOTAL = 20_000;
 
 /**
  * Parses expressions such as "1,3,5-8".
@@ -56,6 +70,13 @@ export function parsePageRangeExpression(
       if (rangeStart > rangeEnd) {
         return { ok: false, message: `页码范围起止颠倒：${segment}` };
       }
+      // 跨度先于循环判定：保证超限输入不产生任何展开开销。
+      if (rangeEnd - rangeStart + 1 > MAX_PAGE_RANGE_SPAN) {
+        return {
+          ok: false,
+          message: `页码区间跨度过大（${segment}），单段最多 ${MAX_PAGE_RANGE_SPAN} 页`,
+        };
+      }
       for (let pageNumber = rangeStart; pageNumber <= rangeEnd; pageNumber += 1) {
         if (totalPages !== undefined && pageNumber > totalPages) {
           return {
@@ -64,6 +85,12 @@ export function parsePageRangeExpression(
           };
         }
         pageSet.add(pageNumber);
+        if (pageSet.size > MAX_PAGE_RANGE_TOTAL) {
+          return {
+            ok: false,
+            message: `页码范围展开后超过 ${MAX_PAGE_RANGE_TOTAL} 页，请缩小范围`,
+          };
+        }
       }
       continue;
     }

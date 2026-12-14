@@ -462,12 +462,51 @@ export function App() {
       return null;
     }
 
-    const payloads: PrintQueueItemPayload[] = [];
+    // 非法页码只隔离该文件本身，不牵连整批：先把非法项挑出来，
+    // 合法项照常组成批次下发（对应 Issue #11-4 的「个别非法项让整批中止」）。
+    const invalidPageRangeEntries: Array<{ fileName: string; message: string }> = [];
+    const dispatchableItems: QueueItem[] = [];
     for (const item of sourceItems) {
+      const resolvedForCheck = mergePrintSettings(globalSettings, item.override);
+      if (resolvedForCheck.pageRange.mode === 'custom') {
+        const parseResult = parsePageRangeExpression(
+          resolvedForCheck.pageRange.expression,
+          item.pageCount ?? undefined,
+        );
+        if (!parseResult.ok) {
+          invalidPageRangeEntries.push({
+            fileName: item.fileName,
+            message: parseResult.message,
+          });
+          continue;
+        }
+      }
+      dispatchableItems.push(item);
+    }
+
+    if (dispatchableItems.length === 0) {
+      message.error(
+        `以下文件页码无效，未进行打印：${invalidPageRangeEntries
+          .map((entry) => `${entry.fileName}（${entry.message}）`)
+          .join('；')}`,
+      );
+      return null;
+    }
+
+    if (invalidPageRangeEntries.length > 0) {
+      message.warning(
+        `已跳过 ${invalidPageRangeEntries.length} 个页码无效的文件：${invalidPageRangeEntries
+          .map((entry) => `${entry.fileName}（${entry.message}）`)
+          .join('；')}`,
+      );
+    }
+
+    const payloads: PrintQueueItemPayload[] = [];
+    for (const item of dispatchableItems) {
       const payload = buildItemPayload(item);
+      // 预校验已排除页码问题，走到这里仍为空说明是其它不可下发原因，保持原有拦截。
       if (!payload) return null;
       payloads.push(payload);
-
     }
     return payloads;
   };
