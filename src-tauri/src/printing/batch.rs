@@ -364,10 +364,7 @@ mod tests {
         helper.join().expect("helper thread");
 
         assert_eq!(result.results[0].status, "failed");
-        let timeout_message = result.results[0]
-            .message
-            .as_deref()
-            .unwrap_or_default();
+        let timeout_message = result.results[0].message.as_deref().unwrap_or_default();
         assert!(timeout_message.contains("超时"));
         // 超时项仍记为 failed，会被「仅重试失败项」选中；文案必须提醒重复打印风险。
         assert!(timeout_message.contains("重复打印"));
