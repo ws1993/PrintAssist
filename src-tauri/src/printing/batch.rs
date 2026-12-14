@@ -141,7 +141,7 @@ where
                 (
                     "failed",
                     Some(format!(
-                        "单份打印超时（{} 秒无响应），已暂停整批",
+                        "单份打印超时（{} 秒无响应），已暂停整批；该文件可能仍在后台打印，重试前请先确认结果，避免重复打印",
                         timeout.as_secs()
                     )),
                 )
@@ -364,11 +364,13 @@ mod tests {
         helper.join().expect("helper thread");
 
         assert_eq!(result.results[0].status, "failed");
-        assert!(result.results[0]
+        let timeout_message = result.results[0]
             .message
             .as_deref()
-            .unwrap_or_default()
-            .contains("超时"));
+            .unwrap_or_default();
+        assert!(timeout_message.contains("超时"));
+        // 超时项仍记为 failed，会被「仅重试失败项」选中；文案必须提醒重复打印风险。
+        assert!(timeout_message.contains("重复打印"));
         assert_eq!(result.results[1].status, "skipped");
         assert!(events
             .iter()

@@ -285,7 +285,7 @@ export function App() {
           return;
         case 'timed_out':
           message.warning(
-            `有文件 ${progress.timeoutSecs ?? 180} 秒无响应，已自动暂停整批。可继续或停止打印。`,
+            `有文件 ${progress.timeoutSecs ?? 180} 秒无响应，已自动暂停整批。该份可能仍在后台打印，重试前请先确认结果；也可继续或停止。`,
           );
           return;
         case 'started':

@@ -140,6 +140,8 @@ npm run lint; npm test
 
 文件夹动词（第 9-11 行）是否同样改为 `%L` + `MultiSelectModel=Player` 属可选范围：多选文件夹时 Shell 也能逐个传入，应用侧按目录展开已支持。默认只改文件动词，避免扩大范围。
 
+> 2026-12-14 补充：文件夹动词（`installer-hooks.nsh:10-13`）已同改为 `%L` + `MultiSelectModel=Player`，本机注册表已同步并复核；上文「默认只改文件动词」的取舍作废。
+
 卸载钩子无需改（删的是整键）。
 
 ### 验证

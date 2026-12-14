@@ -9,7 +9,8 @@
 
   WriteRegStr HKCU "Software\Classes\Directory\shell\PrintAssist" "" "使用打印助手打印文件夹"
   WriteRegStr HKCU "Software\Classes\Directory\shell\PrintAssist" "Icon" "$INSTDIR\print-assist.exe"
-  WriteRegStr HKCU "Software\Classes\Directory\shell\PrintAssist\command" "" '"$INSTDIR\print-assist.exe" "%1"'
+  WriteRegStr HKCU "Software\Classes\Directory\shell\PrintAssist" "MultiSelectModel" "Player"
+  WriteRegStr HKCU "Software\Classes\Directory\shell\PrintAssist\command" "" '"$INSTDIR\print-assist.exe" "%L"'
 
   CreateShortCut "$SENDTO\打印助手.lnk" "$INSTDIR\print-assist.exe"
 !macroend
