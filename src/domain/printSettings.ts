@@ -296,10 +296,13 @@ export interface BatchMetrics {
   savingPercentage: number;
   colorFilesCount: number;
   monochromeFilesCount: number;
+  /** 页数尚未探测出来的文档数（如未转换预览的 Office 文档），用于界面如实标注“+ 待测”。 */
+  unknownPageFilesCount: number;
 }
 
 /**
  * Calculates overall batch pages, physical sheet consumption, and paper savings.
+ * Accounts for custom page ranges, PPT 2-up handout layout, and hardware duplexing.
  */
 export function calculateBatchMetrics(
   items: Array<{
@@ -314,6 +317,7 @@ export function calculateBatchMetrics(
   let totalSheets = 0;
   let colorFilesCount = 0;
   let monochromeFilesCount = 0;
+  let unknownPageFilesCount = 0;
 
   for (const item of items) {
     const merged = mergePrintSettings(globalSettings, item.override);
@@ -323,27 +327,39 @@ export function calculateBatchMetrics(
       monochromeFilesCount += 1;
     }
 
-    let itemPages = item.pageCount && item.pageCount > 0 ? item.pageCount : 1;
+    const hasKnownPageCount = Boolean(item.pageCount && item.pageCount > 0);
+    let itemPages = hasKnownPageCount ? (item.pageCount as number) : 0;
+    let resolvedViaCustomRange = false;
+
     if (merged.pageRange.mode === 'custom' && merged.pageRange.expression.trim()) {
       const parsed = parsePageRangeExpression(
         merged.pageRange.expression,
-        item.pageCount ?? undefined,
+        hasKnownPageCount ? (item.pageCount as number) : undefined,
       );
       if (parsed.ok) {
         itemPages = parsed.pages.length;
+        resolvedViaCustomRange = true;
       }
+    }
+
+    if (!hasKnownPageCount && !resolvedViaCustomRange) {
+      unknownPageFilesCount += 1;
+      continue;
     }
 
     const copies = merged.copies > 0 ? merged.copies : 1;
     const pagesForThisItem = itemPages * copies;
+    const isTwoPerPage =
+      supportsPptLayout(item.kind) && item.override?.pptLayout === 'twoPerPage';
+    const facesPerCopy = isTwoPerPage ? Math.ceil(itemPages / 2) : itemPages;
     const duplex = resolveDuplexAvailability({
       printerDuplexEnabled,
       kind: item.kind,
     });
     const sheetsPerCopy =
       effectiveSidesMode(merged.sidesMode, duplex) === 'duplex'
-        ? Math.ceil(itemPages / 2)
-        : itemPages;
+        ? Math.ceil(facesPerCopy / 2)
+        : facesPerCopy;
     const sheetsForThisItem = sheetsPerCopy * copies;
 
     totalPages += pagesForThisItem;
@@ -362,6 +378,7 @@ export function calculateBatchMetrics(
     savingPercentage,
     colorFilesCount,
     monochromeFilesCount,
+    unknownPageFilesCount,
   };
 }
 

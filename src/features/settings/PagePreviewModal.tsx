@@ -122,7 +122,7 @@ export function PagePreviewModal({
       open
       onCancel={onClose}
       width={980}
-      destroyOnClose
+      destroyOnHidden
       footer={null}
     >
       <div className="page-preview-modal-body">

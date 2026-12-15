@@ -18,11 +18,18 @@ export interface FloatingSelectOption {
 }
 
 export interface FloatingMenuPosition {
+  /** 向下展开时的菜单上沿；向上翻转时仅表示满高时的上沿，实际定位用 bottom。 */
   top: number;
   left: number;
   width: number;
   maxHeight: number;
   placement: 'bottom' | 'top';
+  /**
+   * 向上翻转时的贴底锚定值（菜单下沿距视口底部的距离），向下展开时为 null。
+   * 菜单实际高度由内容决定、通常小于 maxHeight，用 top 定位会与触发器脱节，
+   * 因此向上翻转必须改用 bottom 锚定，让菜单始终紧贴触发器。
+   */
+  bottom: number | null;
 }
 
 export interface TriggerRect {
@@ -72,6 +79,14 @@ export function computeFloatingMenuPosition(
   const top = preferBottom
     ? triggerRect.bottom + MENU_GAP_PX
     : Math.max(MENU_VIEWPORT_PADDING_PX, triggerRect.top - MENU_GAP_PX - maxHeight);
+  // 向上翻转时以「菜单下沿贴触发器上沿」为锚点：菜单内容高度通常小于 maxHeight，
+  // 若用 top 定位，菜单底部会与触发器之间留出一条空档（视觉上脱节）。
+  const bottom = preferBottom
+    ? null
+    : Math.max(
+        MENU_VIEWPORT_PADDING_PX,
+        viewport.height - (triggerRect.top - MENU_GAP_PX),
+      );
 
   return {
     top,
@@ -79,6 +94,7 @@ export function computeFloatingMenuPosition(
     width,
     maxHeight,
     placement: preferBottom ? 'bottom' : 'top',
+    bottom,
   };
 }
 
@@ -281,10 +297,13 @@ export function FloatingSelect({
             className={['floating-select-menu', menuClassName].filter(Boolean).join(' ')}
             style={{
               position: 'fixed',
-              top: `${position.top}px`,
               left: `${position.left}px`,
               width: `${position.width}px`,
               maxHeight: `${position.maxHeight}px`,
+              // 向上翻转时用 bottom 锚定，菜单始终紧贴触发器；向下展开时用 top 锚定。
+              ...(position.placement === 'top'
+                ? { bottom: `${position.bottom ?? MENU_VIEWPORT_PADDING_PX}px` }
+                : { top: `${position.top}px` }),
             }}
           >
             {options.map((option, index) => {

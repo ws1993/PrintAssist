@@ -1,6 +1,15 @@
-import { ChevronDown, HardDrive, Printer, Sliders } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  CircleDot,
+  HardDrive,
+  Palette,
+  Printer,
+  Sliders,
+  X,
+} from 'lucide-react';
 import { useState } from 'react';
-import { Input } from 'antd';
 import type { PaperSourceLabelMap } from '../../domain/paperSourceLabels';
 import { MAX_PAPER_SOURCE_LABEL_LENGTH } from '../../domain/paperSourceLabels';
 import type { SystemPrinter } from '../../shared/contracts/printer';
@@ -74,8 +83,6 @@ export function GlobalSettingsPanel({
       paperSource: value === autoPaperSourceValue ? null : Number(value),
     });
   };
-  const showFlipOptions =
-    effectiveSettings.sidesMode === 'duplex' && availability.duplexEnabled;
   const showColorHint = Boolean(selectedPrinter) && !availability.colorEnabled;
   const showDuplexHint = Boolean(selectedPrinter) && !availability.duplexEnabled;
   const criticalReasons = availability.reasons.filter(
@@ -173,24 +180,32 @@ export function GlobalSettingsPanel({
             <span
               className={`cap-pill ${availability.colorEnabled ? 'supported' : 'unsupported'}`}
             >
-              {availability.colorEnabled ? '✓' : '✕'} 彩色打印
+              {availability.colorEnabled ? <Check size={11} /> : <X size={11} />} 彩色打印
             </span>
             <span
               className={`cap-pill ${availability.duplexEnabled ? 'supported' : 'unsupported'}`}
             >
-              {availability.duplexEnabled ? '✓' : '✕'} 双面翻转
+              {availability.duplexEnabled ? <Check size={11} /> : <X size={11} />} 双面翻转
             </span>
             <span
               className={`cap-pill ${paperSourceCount > 0 ? 'supported' : 'unsupported'}`}
             >
-              {paperSourceCount > 0 ? `✓ ${paperSourceCount} 个纸盒` : '✕ 无纸盒信息'}
+              {paperSourceCount > 0 ? (
+                <>
+                  <Check size={11} /> {paperSourceCount} 个纸盒
+                </>
+              ) : (
+                <>
+                  <X size={11} /> 无纸盒信息
+                </>
+              )}
             </span>
           </div>
         </div>
 
         {criticalReasons.length > 0 && (
           <div className="alert-banner">
-            <span className="alert-icon">⚠️</span>
+            <AlertTriangle size={14} className="alert-icon" />
             <span>{criticalReasons.join('；')}</span>
           </div>
         )}
@@ -222,7 +237,8 @@ export function GlobalSettingsPanel({
                 className={`seg-btn ${effectiveSettings.colorMode === 'monochrome' ? 'active' : ''}`}
                 onClick={() => onChange({ ...settings, colorMode: 'monochrome' })}
               >
-                ⚫ 黑白
+                <CircleDot size={12} />
+                <span>黑白</span>
               </button>
               <button
                 type="button"
@@ -230,7 +246,8 @@ export function GlobalSettingsPanel({
                 disabled={!availability.colorEnabled}
                 onClick={() => onChange({ ...settings, colorMode: 'color' })}
               >
-                🎨 彩色
+                <Palette size={12} />
+                <span>彩色</span>
               </button>
             </div>
             {showColorHint && (
@@ -325,20 +342,24 @@ export function GlobalSettingsPanel({
                 triggerClassName="printer-selector-btn"
                 triggerTitle="选择进纸盒"
                 triggerContent={
-                  <span className="printer-active-name">
-                    {describePaperSource(selectedPrinter, settings.paperSource, paperSourceLabels)}
-                  </span>
+                  <>
+                    <span className="printer-active-name">
+                      {describePaperSource(selectedPrinter, settings.paperSource, paperSourceLabels)}
+                    </span>
+                    <ChevronDown size={15} className="caret-icon" />
+                  </>
                 }
               />
             )}
             {settings.paperSource !== null && paperSourceAvailability.enabled && (
               <div className="paper-source-label-row">
                 <span className="setting-sub-hint">纸型标注</span>
-                <Input
-                  size="small"
-                  style={{ fontSize: 12 }}
+                <input
+                  type="text"
+                  className="paper-source-label-input"
                   maxLength={MAX_PAPER_SOURCE_LABEL_LENGTH}
-                  placeholder="选填，如 A4"
+                  placeholder="选填，如 A4 / A3"
+                  aria-label="进纸盒纸型标注"
                   value={paperSourceLabels[String(settings.paperSource)] ?? ''}
                   onChange={(event) =>
                     onPaperSourceLabelChange(

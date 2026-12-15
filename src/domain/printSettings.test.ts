@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  calculateBatchMetrics,
   createDefaultGlobalSettings,
   buildPaperSourceChoices,
   describePaperSource,
@@ -327,5 +328,24 @@ describe('页面缩放与 Excel 排版', () => {
     expect(mergePrintSettings(globalSettings, { pptLayout: 'twoPerPage' }).pageScaleMode).toBe(
       globalSettings.pageScaleMode,
     );
+  });
+
+  it('纸张统计计入 PPT 每页 2 张拼版并如实统计页数未知文档', () => {
+    const duplexGlobal: PrintSettings = { ...fallback, sidesMode: 'duplex' };
+    const metrics = calculateBatchMetrics(
+      [
+        { kind: 'powerpoint', pageCount: 8, override: { pptLayout: 'twoPerPage' } },
+        { kind: 'word', pageCount: null, override: {} },
+      ],
+      duplexGlobal,
+      true,
+    );
+
+    // 8 页 PPT -> 每页 2 张折为 4 面 -> 双面折为 2 张纸；Word 页数未知不虚报为 1 页
+    expect(metrics.totalFiles).toBe(2);
+    expect(metrics.totalPages).toBe(8);
+    expect(metrics.totalSheets).toBe(2);
+    expect(metrics.savedSheets).toBe(6);
+    expect(metrics.unknownPageFilesCount).toBe(1);
   });
 });

@@ -1,19 +1,20 @@
 import {
+  App as AntdApp,
   Button,
   ConfigProvider,
   Modal,
-  message,
 } from 'antd';
+import zhCN from 'antd/locale/zh_CN';
 import {
   FilePlus2,
   FolderPlus,
   Keyboard,
-  Printer,
   RefreshCw,
   Settings,
   Sparkles,
   UploadCloud,
 } from 'lucide-react';
+import { AppLogo } from './components/AppLogo';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import {
@@ -81,6 +82,7 @@ import { GlobalSettingsPanel } from './features/settings/GlobalSettingsPanel';
 import { QuickPreviewModal } from './features/settings/QuickPreviewModal';
 import { ProxySettingsPanel } from './features/settings/ProxySettingsPanel';
 import { UpdateModal, type UpdateInfo } from './features/update/UpdateModal';
+import { PageRenderScheduler } from './features/settings/pageRenderScheduler';
 import {
   createDefaultProxySettings,
   getProxyConfig,
@@ -101,6 +103,37 @@ function createInitialQueueState() {
 }
 
 export function App() {
+  return (
+    <ConfigProvider
+      locale={zhCN}
+      theme={{
+        token: {
+          colorPrimary: '#1e5eff',
+          colorText: '#0f172a',
+          colorBorder: '#e2e8f0',
+          colorBorderSecondary: '#f1f5f9',
+          colorBgContainer: '#ffffff',
+          colorBgLayout: '#f4f6fa',
+          borderRadius: 10,
+          borderRadiusLG: 14,
+          borderRadiusSM: 6,
+          borderRadiusXS: 4,
+          controlHeight: 34,
+          fontFamily:
+            '-apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", sans-serif',
+          boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04), 0 1px 2px rgba(15, 23, 42, 0.02)',
+        },
+      }}
+    >
+      <AntdApp>
+        <PrintAssistWorkbench />
+      </AntdApp>
+    </ConfigProvider>
+  );
+}
+
+function PrintAssistWorkbench() {
+  const { message, modal } = AntdApp.useApp();
   const [queueState, dispatch] = useReducer(queueReducer, undefined, createInitialQueueState);
   const [printers, setPrinters] = useState<SystemPrinter[]>([]);
   const [loadingPrinters, setLoadingPrinters] = useState(true);
@@ -127,11 +160,20 @@ export function App() {
   const [settingsItemId, setSettingsItemId] = useState<string | null>(null);
   const [previewItemId, setPreviewItemId] = useState<string | null>(null);
   const printStartLockRef = useRef(false);
+  const probedItemIdsRef = useRef<Set<string>>(new Set());
+  const probeSchedulerRef = useRef<PageRenderScheduler | null>(null);
+  if (probeSchedulerRef.current === null) {
+    probeSchedulerRef.current = new PageRenderScheduler(4);
+  }
   const [proxyModalOpen, setProxyModalOpen] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [allowAssociationFallback, setAllowAssociationFallback] = useState(false);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [pendingUpdateInfo, setPendingUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [batchProgress, setBatchProgress] = useState<{ completed: number; total: number } | null>(
+    null,
+  );
+  const [batchRangeProgressText, setBatchRangeProgressText] = useState<string | null>(null);
   const [proxySettings, setProxySettings] = useState<ProxySettings>(() => {
     try {
       const saved = localStorage.getItem('proxySettings');
@@ -276,13 +318,27 @@ export function App() {
   }, [appendPaths]);
 
   useEffect(() => {
+    const activeIds = new Set(queueState.items.map((item) => item.id));
+    for (const recordedId of probedItemIdsRef.current) {
+      if (!activeIds.has(recordedId)) {
+        probedItemIdsRef.current.delete(recordedId);
+      }
+    }
+
+    // 仅 PDF 与文本可在轻量探测阶段直接给出页数（图片入队即为 1 页，Office 需转换预览后得知）。
+    // 记录已调度 ID 并走 4 并发限流，避免单个探测返回刷新 items 时触发 O(N²) 重复探测风暴。
     const unprobed = queueState.items.filter(
-      (item) => item.pageCount === null && item.kind !== 'unknown',
+      (item) =>
+        item.pageCount === null &&
+        (item.kind === 'pdf' || item.kind === 'text') &&
+        !probedItemIdsRef.current.has(item.id),
     );
     if (unprobed.length === 0) return;
 
+    const scheduler = probeSchedulerRef.current!;
     for (const item of unprobed) {
-      void (async () => {
+      probedItemIdsRef.current.add(item.id);
+      void scheduler.schedule(async () => {
         try {
           const { pageCount, pageRangeSupported } = await probeDocumentInfo(item.path);
           if (pageCount !== null && pageCount > 0) {
@@ -296,7 +352,7 @@ export function App() {
         } catch {
           // ignore
         }
-      })();
+      }).promise;
     }
   }, [queueState.items]);
 
@@ -319,11 +375,25 @@ export function App() {
           );
           return;
         case 'started':
+          if (
+            typeof progress.completed === 'number' &&
+            typeof progress.total === 'number' &&
+            progress.total > 0
+          ) {
+            setBatchProgress({ completed: progress.completed, total: progress.total });
+          }
           if (progress.queueItemId) {
             dispatch({ type: 'set_item_status', id: progress.queueItemId, status: 'printing' });
           }
           return;
         case 'finished':
+          if (
+            typeof progress.completed === 'number' &&
+            typeof progress.total === 'number' &&
+            progress.total > 0
+          ) {
+            setBatchProgress({ completed: progress.completed, total: progress.total });
+          }
           if (progress.queueItemId) {
             dispatch({
               type: 'set_item_status',
@@ -337,7 +407,7 @@ export function App() {
           return;
       }
     });
-  }, []);
+  }, [message]);
 
   const handlePausePrint = async () => {
     try {
@@ -562,6 +632,10 @@ export function App() {
       .map((item) => item.fileName);
 
     try {
+      let currentProbeIndex = 0;
+      const totalToProbe = supportedItems.filter(
+        (entry) => needsPageCount && (!entry.pageCount || entry.pageCount < 1),
+      ).length;
       for (const item of supportedItems) {
         if (!needsPageCount) continue;
         let pageCount = item.pageCount;
@@ -577,6 +651,12 @@ export function App() {
           continue;
         }
         if (!pageCount || pageCount < 1) {
+          currentProbeIndex += 1;
+          setBatchRangeProgressText(
+            totalToProbe > 1
+              ? `正在分析页数 (${currentProbeIndex}/${totalToProbe})…`
+              : '正在转换并分析页数…',
+          );
           const excelOptions =
             item.kind === 'excel'
               ? {
@@ -585,6 +665,13 @@ export function App() {
                 }
               : undefined;
           pageCount = (await prepareDocumentPreview(item.path, excelOptions)).pageCount;
+          if (pageCount > 0) {
+            dispatch({
+              type: 'set_item_page_count',
+              id: item.id,
+              pageCount,
+            });
+          }
         }
         pageCounts.set(item.id, pageCount);
       }
@@ -596,6 +683,8 @@ export function App() {
         `批量页码范围未应用：${error instanceof Error ? error.message : String(error)}${skippedSuffix}`,
       );
       return;
+    } finally {
+      setBatchRangeProgressText(null);
     }
 
     const resolution = resolveBatchPageRange(
@@ -638,10 +727,10 @@ export function App() {
     );
     if (hasOffice && !allowAssociationFallback) {
       const confirmed = await new Promise<boolean>((resolve) => {
-        Modal.confirm({
+        modal.confirm({
           title: 'Office 文档打印说明',
           content:
-            'Office 文档优先通过本机已安装的 Word/Excel/PowerPoint 转换后打印。若仅有关联程序且无法证明完整参数支持，将提示能力受限。是否继续？',
+            'Office 文档优先通过本机已安装的 Word / Excel / PowerPoint 处理以保证版面、双面与色彩参数精确生效；若转换不可用且未指定受限参数，才回退系统关联程序。是否继续？',
           okText: '继续打印',
           cancelText: '取消',
           onOk: () => resolve(true),
@@ -658,6 +747,7 @@ export function App() {
     payloads: PrintQueueItemPayload[],
     options: { offerQueueClear: boolean },
   ) => {
+    setBatchProgress({ completed: 0, total: payloads.length });
     dispatch({
       type: 'begin_print',
       ids: payloads.map((item) => item.queueItemId),
@@ -668,21 +758,11 @@ export function App() {
       });
       dispatch({ type: 'finish_print', summary: createPrintSummary(batchResult.results) });
       if (batchResult.failed > 0) {
-        message.warning(`完成：成功 ${batchResult.succeeded}，失败 ${batchResult.failed}`);
+        message.warning(`打印结束：成功 ${batchResult.succeeded}，失败 ${batchResult.failed}`);
       } else if (!options.offerQueueClear) {
         message.success(`${payloads[0]?.fileName ?? '当前文件'}：打印完成`);
       } else {
-        message.success(`全部完成：成功 ${batchResult.succeeded}`);
-        Modal.confirm({
-          title: '打印全部成功',
-          content: `本批 ${batchResult.succeeded} 个文件均已打印成功。是否清空当前批次列表？清空后可继续添加新文件。`,
-          okText: '清空列表',
-          cancelText: '暂时保留',
-          onOk: () => {
-            dispatch({ type: 'clear_queue' });
-            message.success('已清空当前批次');
-          },
-        });
+        message.success(`整批打印完成：成功 ${batchResult.succeeded} 份`);
       }
     } catch (error) {
       dispatch({
@@ -699,6 +779,7 @@ export function App() {
       });
       message.error(error instanceof Error ? error.message : '打印执行失败');
     } finally {
+      setBatchProgress(null);
       printStartLockRef.current = false;
     }
   };
@@ -783,46 +864,44 @@ export function App() {
   }, []);
 
   const handleShortcutsHelp = () => {
-    Modal.info({
+    modal.info({
       title: '常用操作指南',
       content: (
-        <div style={{ lineHeight: 1.8, fontSize: '13px', paddingTop: '8px' }}>
-          <p>• <strong>文件追加</strong>：支持拖拽文件/文件夹，或在 Windows 资源管理器中右键选中文件“发送到 打印助手”追加到当前批次。</p>
-          <p>• <strong>快捷微调</strong>：在列表行内直接点击色彩或单双面芯片即可直接切换，无需每次打开抽屉。</p>
-          <p>• <strong>批量控制</strong>：勾选文件后，顶部工具条点亮批量双面、批量单面、批量黑白及批量删除。</p>
-          <p>• <strong>装订顺序</strong>：默认按文件名自动归位（与资源管理器一致）；按住行首手柄拖拽即可手工调整；顶部「排序」可切到拖入顺序/修改时间/创建时间并正序或反序，重排会覆盖手工调整。</p>
+        <div className="guide-modal-list">
+          <p>
+            • <strong>多入口追加</strong>：支持拖放文件/文件夹、页面内选择，或在 Windows 资源管理器中右键多选文件/文件夹使用“打印助手”及“发送到”追加到当前批次。
+          </p>
+          <p>
+            • <strong>就地微调与预览</strong>：双击文件行可快速预览；点击行内「黑白/彩色」「单/双面」芯片直接切换，有覆盖时可一键点「恢复默认」回到公共设置。
+          </p>
+          <p>
+            • <strong>先勾选再批量设置</strong>：勾选文件（支持按住 Shift 区间连选）后，顶部「批量设置」与「批量删除」点亮，可一次性套用页码范围、色彩、双面、纸盒、缩放、Excel/PPT 版面与份数。
+          </p>
+          <p>
+            • <strong>装订顺序</strong>：默认按文件名自然排序自动归位；按住行首手柄拖拽可手动定序，手动调整后可点「恢复自动归位」回到规则顺序。
+          </p>
         </div>
       ),
       okText: '知道了',
     });
   };
 
+  const headerPulseClass = queueState.isPrinting
+    ? queueState.isPaused
+      ? 'is-warning'
+      : 'is-printing'
+    : selectedPrinter && availability.printEnabled
+      ? 'is-ready'
+      : 'is-warning';
+
   return (
-    <ConfigProvider
-      theme={{
-        token: {
-          colorPrimary: '#1e5eff',
-          colorText: '#0f172a',
-          colorBorder: '#e2e8f0',
-          colorBorderSecondary: '#f1f5f9',
-          colorBgContainer: '#ffffff',
-          colorBgLayout: '#f4f6fa',
-          borderRadius: 10,
-          borderRadiusLG: 14,
-          borderRadiusSM: 6,
-          borderRadiusXS: 4,
-          controlHeight: 34,
-          fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", sans-serif',
-          boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04), 0 1px 2px rgba(15, 23, 42, 0.02)',
-        },
-      }}
-    >
+    <>
       <div className="app-shell-root">
-        {/* App Header (100% Prototype Replicated) */}
+        {/* App Header (2.0 Unified Workbench) */}
         <header className="app-header">
           <div className="brand-section">
             <div className="app-logo">
-              <Printer size={18} />
+              <AppLogo size={32} />
             </div>
             <div className="brand-titles">
               <div className="brand-name">
@@ -833,12 +912,16 @@ export function App() {
           </div>
 
           <div className="header-quick-stats">
-            <div className="status-pulse" />
-            <span>{queueState.items.length} 个文件已就绪</span>
-            <span style={{ opacity: 0.4 }}>|</span>
+            <div className={`status-pulse ${headerPulseClass}`} />
+            <span>
+              {queueState.isPrinting && batchProgress
+                ? `正在打印 ${batchProgress.completed} / ${batchProgress.total}`
+                : `${queueState.items.length} 个文件在列`}
+            </span>
+            <span className="header-stat-sep">|</span>
             <span>
               {selectedPrinter
-                ? `${selectedPrinter.name} (${selectedPrinter.state === 'ready' ? '在线' : selectedPrinter.state === 'offline' ? '离线' : '就绪'})`
+                ? `${selectedPrinter.name} (${selectedPrinter.state === 'ready' ? '在线' : selectedPrinter.state === 'offline' ? '离线' : '异常'})`
                 : loadingPrinters
                   ? '读取设备中...'
                   : '未选择打印机'}
@@ -943,7 +1026,28 @@ export function App() {
           </aside>
 
           {/* Right Main Workspace */}
-          <main className="main-workspace">
+          <main
+            className="main-workspace"
+            onDragOver={(event) => {
+              event.preventDefault();
+              setIsDragOver(true);
+            }}
+            onDragLeave={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                setIsDragOver(false);
+              }
+            }}
+            onDrop={handleDrop}
+          >
+            {isDragOver && (
+              <div className="workspace-drop-overlay" aria-hidden="true">
+                <div className="workspace-drop-card">
+                  <UploadCloud size={28} />
+                  <span>松开鼠标，将文件或文件夹追加到当前打印队列</span>
+                </div>
+              </div>
+            )}
+
             <PrintSummary
               summary={queueState.lastSummary}
               onRetryFailed={() => {
@@ -953,6 +1057,10 @@ export function App() {
                 dispatch({ type: 'retry_failed', ids: failedIds });
                 void executePrint(true);
               }}
+              onClearCompleted={() => {
+                dispatch({ type: 'clear_queue' });
+                message.success('已清空已完成批次');
+              }}
             />
 
             <PrintQueue
@@ -960,6 +1068,8 @@ export function App() {
               globalSettings={effectiveGlobalSettings}
               isPrinting={queueState.isPrinting}
               isPaused={queueState.isPaused}
+              batchProgress={batchProgress}
+              batchRangeProgressText={batchRangeProgressText}
               colorEnabled={availability.colorEnabled}
               duplexEnabled={availability.duplexEnabled}
               printer={selectedPrinter}
@@ -1039,7 +1149,7 @@ export function App() {
           </Button>
         }
         width={480}
-        destroyOnClose
+        destroyOnHidden
       >
 
         <ProxySettingsPanel settings={proxySettings} onChange={setProxySettings} />
@@ -1054,6 +1164,6 @@ export function App() {
           setPendingUpdateInfo(null);
         }}
       />
-    </ConfigProvider>
+    </>
   );
 }

@@ -1,4 +1,4 @@
-﻿import { Button, Spin } from 'antd';
+import { Button, Spin } from 'antd';
 import { Check, CheckCheck, ImageOff, Maximize2, RotateCw } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent } from 'react';
@@ -172,10 +172,16 @@ export function PageThumbnailGrid({
   }, []);
 
   const rowCount = Math.ceil(pageCount / columnCount);
+  const spacerHeight = Math.max(0, rowCount * GRID_ROW_HEIGHT - GRID_GAP);
+  // 页数较少（如 1 行 1–4 页）时按实际行高收缩视口，避免出现半屏空白框挤压下方打印参数。
+  const viewportHeight = Math.min(
+    GRID_VIEWPORT_HEIGHT,
+    Math.max(GRID_ROW_HEIGHT - GRID_GAP, spacerHeight),
+  );
   const firstRow = Math.max(0, Math.floor(scrollTop / GRID_ROW_HEIGHT) - GRID_OVERSCAN_ROWS);
   const lastRow = Math.min(
     Math.max(0, rowCount - 1),
-    Math.ceil((scrollTop + GRID_VIEWPORT_HEIGHT) / GRID_ROW_HEIGHT) + GRID_OVERSCAN_ROWS - 1,
+    Math.ceil((scrollTop + viewportHeight) / GRID_ROW_HEIGHT) + GRID_OVERSCAN_ROWS - 1,
   );
   const firstIndex = firstRow * columnCount;
   const lastIndex = Math.min(pageCount, (lastRow + 1) * columnCount);
@@ -190,13 +196,13 @@ export function PageThumbnailGrid({
     <div
       ref={viewportRef}
       className="page-thumbnail-viewport"
-      style={{ height: GRID_VIEWPORT_HEIGHT }}
+      style={{ height: viewportHeight }}
       onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
       aria-label="页面缩略图，滚动加载"
     >
       <div
         className="page-thumbnail-spacer"
-        style={{ height: Math.max(0, rowCount * GRID_ROW_HEIGHT - GRID_GAP) }}
+        style={{ height: spacerHeight }}
       >
         {visiblePages.map((pageNumber) => {
           const index = pageNumber - 1;

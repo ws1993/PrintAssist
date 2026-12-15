@@ -26,6 +26,20 @@ describe('computeFloatingMenuPosition', () => {
     expect(position.placement).toBe('top');
     expect(position.top + position.maxHeight).toBe(694);
     expect(position.maxHeight).toBe(280);
+    // 向上翻转必须以底部为锚点，否则菜单内容比 maxHeight 矮时会与触发器脱节。
+    expect(position.bottom).toBe(106);
+    expect(viewport.height - (position.bottom ?? 0)).toBe(694);
+  });
+
+  it('向上翻转时贴底锚点不受菜单实际高度与视口留白影响', () => {
+    const position = computeFloatingMenuPosition(
+      { top: 300, bottom: 330, left: 40, width: 120 },
+      { width: 1280, height: 338 },
+    );
+
+    expect(position.placement).toBe('top');
+    // 338 - (300 - 6) = 44 → 菜单下沿始终贴住触发器上沿上方 6px
+    expect(position.bottom).toBe(44);
   });
 
   it('菜单宽度不小于 minWidth，缺省跟随触发器宽度', () => {

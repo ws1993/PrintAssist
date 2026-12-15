@@ -209,7 +209,16 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
       };
     }
 
-    case 'set_item_page_count':
+    case 'set_item_page_count': {
+      const target = state.items.find((item) => item.id === action.id);
+      if (!target) return state;
+      const nextRangeSupported = action.pageRangeSupported ?? target.pageRangeSupported ?? null;
+      if (
+        target.pageCount === action.pageCount &&
+        (target.pageRangeSupported ?? null) === nextRangeSupported
+      ) {
+        return state;
+      }
       return {
         ...state,
         items: state.items.map((item) =>
@@ -217,11 +226,12 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
             ? {
                 ...item,
                 pageCount: action.pageCount,
-                pageRangeSupported: action.pageRangeSupported ?? item.pageRangeSupported ?? null,
+                pageRangeSupported: nextRangeSupported,
               }
             : item,
         ),
       };
+    }
 
     case 'set_item_status':
 

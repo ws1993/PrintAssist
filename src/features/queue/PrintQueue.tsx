@@ -1,30 +1,40 @@
 import {
   ArrowUpDown,
   BookOpen,
+  Check,
   ChevronDown,
-  Copy,
-  FileCode2,
+  CircleDot,
+  Eye,
+  EyeOff,
+  File,
   FileSpreadsheet,
   FileText,
   Files,
   GripVertical,
-  Image as ImageIcon,
   Inbox,
   Leaf,
   Loader2,
+  Maximize2,
+  Minimize2,
+  Minus,
   Palette,
   Pause,
   Play,
+  Presentation,
+  RefreshCw,
+  RotateCcw,
+  Scan,
   SlidersHorizontal,
+  Sparkles,
+  Square,
   Trash,
   Trash2,
-  Square,
-  Eye,
-  EyeOff,
+  X,
 } from 'lucide-react';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { PointerEvent as ReactPointerEvent } from 'react';
+import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
+import { App as AntdApp, Popconfirm, Tooltip } from 'antd';
 import type { QueueItem } from '../../domain/queueTypes';
 import { SORT_FIELD_LABELS, type QueueSortField, type QueueSortRule } from '../../domain/queueSort';
 import {
@@ -40,7 +50,6 @@ import {
   type DragRowMetrics,
 } from '../../domain/queueDragPreview';
 import { FloatingSelect } from '../../components/FloatingSelect';
-import { Button, Tooltip, message } from 'antd';
 import {
   calculateBatchMetrics,
   buildPaperSourceChoices,
@@ -49,7 +58,6 @@ import {
   describePageScaleMode,
   describePaperSource,
   effectiveSidesMode,
-  hasFileOverride,
   mergePrintSettings,
   resolveDuplexAvailability,
   resolvePageScaleAvailability,
@@ -67,12 +75,16 @@ import {
 import type { SystemPrinter } from '../../shared/contracts/printer';
 import type { PaperSourceLabelMap } from '../../domain/paperSourceLabels';
 
-interface PrintQueueProps {
+export interface PrintQueueProps {
   items: QueueItem[];
   globalSettings: PrintSettings;
   isPrinting: boolean;
   /** 批次暂停中：按钮切换为「继续」，仍可停止。 */
   isPaused: boolean;
+  /** 批次实时进度（已完成份数 / 本批总份数）。 */
+  batchProgress?: { completed: number; total: number } | null;
+  /** 批量页码探测转换进度文案（多份 Office 转换时展示）。 */
+  batchRangeProgressText?: string | null;
   colorEnabled?: boolean;
   duplexEnabled?: boolean;
   printer?: SystemPrinter;
@@ -99,6 +111,75 @@ interface PrintQueueProps {
   onPickFiles?: () => void;
 }
 
+const BATCH_PAGE_RANGE_OPTIONS: Array<{
+  value: 'all' | 'odd' | 'even' | 'first' | 'custom';
+  label: string;
+}> = [
+  { value: 'all', label: '全部页' },
+  { value: 'odd', label: '仅奇数页' },
+  { value: 'even', label: '仅偶数页' },
+  { value: 'first', label: '只打前 N 页' },
+  { value: 'custom', label: '自定义页码区间' },
+];
+
+interface QueueCheckboxProps {
+  checked: boolean;
+  indeterminate?: boolean;
+  disabled?: boolean;
+  ariaLabel: string;
+  onToggle: (nextChecked: boolean, shiftKey: boolean) => void;
+}
+
+/** 2.0 统一圆角矢量复选框：保留原生无障碍与键盘能力，同时支持全选框半选态。 */
+function QueueCheckbox({
+  checked,
+  indeterminate = false,
+  disabled = false,
+  ariaLabel,
+  onToggle,
+}: QueueCheckboxProps) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const shiftKeyRef = useRef(false);
+
+  useEffect(() => {
+    if (inputRef.current) {
+      inputRef.current.indeterminate = indeterminate && !checked;
+    }
+  }, [checked, indeterminate]);
+
+  return (
+    <label
+      className={`ui-checkbox ${checked ? 'is-checked' : ''} ${
+        indeterminate && !checked ? 'is-indeterminate' : ''
+      } ${disabled ? 'is-disabled' : ''}`}
+      onClick={(event: ReactMouseEvent<HTMLLabelElement>) => {
+        shiftKeyRef.current = event.shiftKey;
+        event.stopPropagation();
+      }}
+    >
+      <input
+        ref={inputRef}
+        type="checkbox"
+        className="ui-checkbox-native"
+        aria-label={ariaLabel}
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => {
+          const withShift = shiftKeyRef.current;
+          shiftKeyRef.current = false;
+          onToggle(event.target.checked, withShift);
+        }}
+      />
+      <span className="ui-checkbox-box" aria-hidden="true">
+        {checked ? (
+          <Check size={11} strokeWidth={3} />
+        ) : indeterminate ? (
+          <Minus size={11} strokeWidth={3} />
+        ) : null}
+      </span>
+    </label>
+  );
+}
 
 function getKindInfo(kind: QueueItem['kind']) {
   switch (kind) {
@@ -123,14 +204,14 @@ function renderStatusBadge(status: QueueItem['status'], errorMessage?: string) {
   if (status === 'printing') {
     return (
       <span className="status-badge status-printing">
-        <Loader2 size={12} className="spin" /> 正在打印...
+        <Loader2 size={12} className="spin" /> 正在打印
       </span>
     );
   }
   if (status === 'succeeded') {
     return (
       <span className="status-badge status-success">
-        ✓ 打印成功
+        <Check size={12} /> 打印成功
       </span>
     );
   }
@@ -138,9 +219,13 @@ function renderStatusBadge(status: QueueItem['status'], errorMessage?: string) {
     return (
       <div className="status-cell">
         <span className="status-badge status-failed">
-          ✕ 打印失败
+          <X size={12} /> 打印失败
         </span>
-        {errorMessage && <span className="error-msg" title={errorMessage}>{errorMessage}</span>}
+        {errorMessage && (
+          <Tooltip title={errorMessage} placement="topLeft">
+            <span className="error-msg">{errorMessage}</span>
+          </Tooltip>
+        )}
       </div>
     );
   }
@@ -151,11 +236,10 @@ function renderStatusBadge(status: QueueItem['status'], errorMessage?: string) {
       </span>
     );
   }
-  return (
-    <span className="status-badge status-ready">
-      待打印
-    </span>
-  );
+  if (status === 'skipped') {
+    return <span className="status-badge status-ready">已跳过</span>;
+  }
+  return <span className="status-badge status-ready">待打印</span>;
 }
 
 export function PrintQueue({
@@ -163,6 +247,8 @@ export function PrintQueue({
   globalSettings,
   isPrinting,
   isPaused,
+  batchProgress = null,
+  batchRangeProgressText = null,
   colorEnabled = true,
   duplexEnabled = true,
   printer,
@@ -186,46 +272,42 @@ export function PrintQueue({
   printDisabled = false,
   onPickFiles,
 }: PrintQueueProps) {
-
+  const { message } = AntdApp.useApp();
   const paperSourceChoices = buildPaperSourceChoices(printer, paperSourceLabels);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const lastClickedIndexRef = useRef<number | null>(null);
   const [batchMenuOpen, setBatchMenuOpen] = useState(false);
   const [batchCopies, setBatchCopies] = useState(1);
-  const [batchPageRangeMode, setBatchPageRangeMode] = useState<'all' | 'odd' | 'even' | 'first' | 'custom'>('all');
+  const [batchPageRangeMode, setBatchPageRangeMode] = useState<
+    'all' | 'odd' | 'even' | 'first' | 'custom'
+  >('all');
   const [batchPageCount, setBatchPageCount] = useState(2);
   const [batchPageExpression, setBatchPageExpression] = useState('1-2');
   const [batchPageApplying, setBatchPageApplying] = useState(false);
 
-  const handleApplyBatchPageRange = async () => {
-    const request: BatchPageRangeRequest =
-      batchPageRangeMode === 'first'
-        ? { mode: 'first', count: batchPageCount }
-        : batchPageRangeMode === 'custom'
-          ? { mode: 'custom', expression: batchPageExpression }
-          : { mode: batchPageRangeMode };
-    setBatchPageApplying(true);
-    try {
-      await onApplyBatchPageRange(targetIds, request);
-    } finally {
-      setBatchPageApplying(false);
-    }
-  };
   const batchMenuContainerRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const dragListRef = useRef<HTMLDivElement | null>(null);
   const dragMetricsRef = useRef<DragRowMetrics[]>([]);
+  const dragRafRef = useRef<number | null>(null);
+  const pendingDragClientYRef = useRef<number | null>(null);
   const [dragState, setDragState] = useState<{
     id: string;
     fromIndex: number;
     overIndex: number;
-    /** 按下时的指针 Y：被拖行据此跟随指针 */
     pointerStartY: number;
-    /** 被拖行当前跟随位移（px，正值向下） */
     offsetY: number;
-    /** 被拖行高度：其它行按这个量让出空位 */
     rowHeight: number;
   } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (dragRafRef.current !== null) {
+        window.cancelAnimationFrame(dragRafRef.current);
+      }
+    };
+  }, []);
 
   // Clean up selected IDs that don't exist anymore
   const validSelectedIds = useMemo(() => {
@@ -244,12 +326,65 @@ export function PrintQueue({
   );
 
   const isAllSelected = items.length > 0 && validSelectedIds.size === items.length;
+  const isIndeterminate = validSelectedIds.size > 0 && !isAllSelected;
   const hasSelection = validSelectedIds.size > 0;
 
   // 批量操作严格作用于勾选项：未勾选时批量设置/批量删除均不可用
   const targetIds = useMemo(() => Array.from(validSelectedIds), [validSelectedIds]);
-
+  const selectedItems = useMemo(
+    () => items.filter((item) => validSelectedIds.has(item.id)),
+    [items, validSelectedIds],
+  );
   const targetLabel = `已选 ${validSelectedIds.size} 项`;
+
+  // 汇总已选文件的共同有效设置：在批量浮层内高亮当前一致项，点击即亮、反馈明确
+  const sharedSelection = useMemo(() => {
+    if (selectedItems.length === 0) return null;
+    const resolvedList = selectedItems.map((item) =>
+      mergePrintSettings(globalSettings, item.override),
+    );
+    const first = resolvedList[0];
+    const sharedColor = resolvedList.every((entry) => entry.colorMode === first.colorMode)
+      ? first.colorMode
+      : null;
+    const sharedSides = resolvedList.every(
+      (entry) =>
+        entry.sidesMode === first.sidesMode &&
+        (entry.sidesMode === 'simplex' || entry.flipMode === first.flipMode),
+    )
+      ? first.sidesMode === 'simplex'
+        ? 'simplex'
+        : first.flipMode === 'shortEdge'
+          ? 'duplex-short'
+          : 'duplex-long'
+      : null;
+    const sharedPaperSource = resolvedList.every(
+      (entry) => entry.paperSource === first.paperSource,
+    )
+      ? { matched: true as const, code: first.paperSource }
+      : { matched: false as const, code: null };
+    const sharedScale = resolvedList.every(
+      (entry) => entry.pageScaleMode === first.pageScaleMode,
+    )
+      ? first.pageScaleMode
+      : null;
+    return { sharedColor, sharedSides, sharedPaperSource, sharedScale };
+  }, [globalSettings, selectedItems]);
+
+  const handleApplyBatchPageRange = async () => {
+    const request: BatchPageRangeRequest =
+      batchPageRangeMode === 'first'
+        ? { mode: 'first', count: batchPageCount }
+        : batchPageRangeMode === 'custom'
+          ? { mode: 'custom', expression: batchPageExpression }
+          : { mode: batchPageRangeMode };
+    setBatchPageApplying(true);
+    try {
+      await onApplyBatchPageRange(targetIds, request);
+    } finally {
+      setBatchPageApplying(false);
+    }
+  };
 
   // 批量双面只对“真正能下发双面”的文件生效，避免把无效承诺写进任务
   const duplexTargetIds = useMemo(
@@ -281,14 +416,19 @@ export function PrintQueue({
     [targetIds, items],
   );
 
-  // Close floating batch menu on outside click or escape
+  // Close floating batch menu on outside click or escape (ignoring portaled FloatingSelect listbox)
   useEffect(() => {
     if (!batchMenuOpen) return;
 
     const handlePointerDownOutside = (event: MouseEvent) => {
+      const target = event.target as Element | null;
+      if (target?.closest?.('.floating-select-menu') || target?.closest?.('.ant-popover')) {
+        return;
+      }
       if (
         batchMenuContainerRef.current &&
-        !batchMenuContainerRef.current.contains(event.target as Node)
+        target &&
+        !batchMenuContainerRef.current.contains(target)
       ) {
         setBatchMenuOpen(false);
       }
@@ -296,6 +436,7 @@ export function PrintQueue({
 
     const handleEscapeKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (document.querySelector('.floating-select-menu')) return;
         setBatchMenuOpen(false);
       }
     };
@@ -307,11 +448,11 @@ export function PrintQueue({
       document.removeEventListener('keydown', handleEscapeKey);
     };
   }, [batchMenuOpen]);
+
   // 勾选清空时收起批量设置面板，避免面板停留在无目标项状态
   useEffect(() => {
     if (!hasSelection) setBatchMenuOpen(false);
   }, [hasSelection]);
-
 
   // ---- 排序规则与人工拖拽 ----
   const activeSortField: QueueSortField = sortRule?.field ?? 'name';
@@ -326,35 +467,29 @@ export function PrintQueue({
   const timeField = resolveQueueTimeField(sortRule);
   const showTimeColumn = shouldShowQueueTimeColumn(sortRule);
 
-  /**
-   * 拖动中的活体预览：被拖行跟指针走，跨过的行按被拖行高度让位，序号同步预览位。
-   * 位移与序号由 domain/queueDragPreview 的纯函数计算，drop 时只提交落点下标。
-   */
   const dragPreview = dragState
     ? buildDragPreview(items.length, dragState.fromIndex, dragState.overIndex, dragState.rowHeight)
     : null;
 
-  /** 拖拽开始时抓一份行几何：折算成「相对滚动内容顶部」的坐标，拖动中滚动也不会失准。 */
   const readDragRowMetrics = (): DragRowMetrics[] => {
     const list = dragListRef.current;
     const listRect = list?.getBoundingClientRect();
     const scrollTop = list?.scrollTop ?? 0;
-    const metrics: DragRowMetrics[] = [];
+    const rowMetrics: DragRowMetrics[] = [];
 
     items.forEach((item) => {
       const element = rowRefs.current.get(item.id);
       if (!element) return;
       const rect = element.getBoundingClientRect();
-      metrics.push({
+      rowMetrics.push({
         top: rect.top - (listRect?.top ?? 0) + scrollTop,
         height: rect.height,
       });
     });
 
-    return metrics;
+    return rowMetrics;
   };
 
-  /** 指针落在第几行：取行中心最近的一行，不要求精确命中。 */
   const resolveDropIndex = (clientY: number): number | null => {
     const list = dragListRef.current;
     if (!list) return null;
@@ -384,18 +519,38 @@ export function PrintQueue({
 
   const handleDragMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (!dragState) return;
-    const overIndex = resolveDropIndex(event.clientY) ?? dragState.overIndex;
-    const offsetY = event.clientY - dragState.pointerStartY;
-    if (overIndex === dragState.overIndex && offsetY === dragState.offsetY) return;
-    setDragState({ ...dragState, overIndex, offsetY });
+    pendingDragClientYRef.current = event.clientY;
+    if (dragRafRef.current !== null) return;
+    dragRafRef.current = window.requestAnimationFrame(() => {
+      dragRafRef.current = null;
+      const clientY = pendingDragClientYRef.current;
+      if (clientY === null) return;
+      setDragState((current) => {
+        if (!current) return null;
+        const overIndex = resolveDropIndex(clientY) ?? current.overIndex;
+        const offsetY = clientY - current.pointerStartY;
+        if (overIndex === current.overIndex && offsetY === current.offsetY) return current;
+        return { ...current, overIndex, offsetY };
+      });
+    });
   };
 
   const handleDragEnd = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (dragRafRef.current !== null) {
+      window.cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
+    const finalClientY = pendingDragClientYRef.current;
+    pendingDragClientYRef.current = null;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
-    if (dragState && dragState.overIndex !== dragState.fromIndex) {
-      onReorder(dragState.id, dragState.overIndex);
+    if (dragState) {
+      const targetOverIndex =
+        (finalClientY !== null ? resolveDropIndex(finalClientY) : null) ?? dragState.overIndex;
+      if (targetOverIndex !== dragState.fromIndex) {
+        onReorder(dragState.id, targetOverIndex);
+      }
     }
     dragMetricsRef.current = [];
     setDragState(null);
@@ -409,19 +564,37 @@ export function PrintQueue({
     }
   };
 
-  const handleToggleItem = (id: string, checked: boolean) => {
+  const handleToggleItem = (index: number, id: string, checked: boolean, shiftKey = false) => {
     const next = new Set(validSelectedIds);
-    if (checked) {
+    if (shiftKey && lastClickedIndexRef.current !== null && lastClickedIndexRef.current !== index) {
+      const start = Math.min(lastClickedIndexRef.current, index);
+      const end = Math.max(lastClickedIndexRef.current, index);
+      for (let i = start; i <= end; i += 1) {
+        const rowId = items[i]?.id;
+        if (!rowId) continue;
+        if (checked) next.add(rowId);
+        else next.delete(rowId);
+      }
+    } else if (checked) {
       next.add(id);
     } else {
       next.delete(id);
     }
+    lastClickedIndexRef.current = index;
     setSelectedIds(next);
   };
 
   const handleQuickToggleColor = (item: QueueItem) => {
     if (isPrinting) return;
+    if (item.kind === 'text' || item.kind === 'unknown') {
+      message.info('文本文件由系统关联程序打印，无法强制切换色彩模式');
+      return;
+    }
     const resolved = mergePrintSettings(globalSettings, item.override);
+    if (resolved.colorMode === 'monochrome' && !colorEnabled) {
+      message.info('当前打印机不支持彩色打印');
+      return;
+    }
     const nextColor = resolved.colorMode === 'color' ? 'monochrome' : 'color';
     onUpdateOverride(item.id, {
       ...item.override,
@@ -448,33 +621,58 @@ export function PrintQueue({
     });
   };
 
+  const activeRangeOptionLabel =
+    BATCH_PAGE_RANGE_OPTIONS.find((opt) => opt.value === batchPageRangeMode)?.label ?? '全部页';
+
+  const pagesSummaryLabel =
+    metrics.unknownPageFilesCount > 0
+      ? metrics.totalPages > 0
+        ? `${metrics.totalPages}+ 页内容`
+        : `${metrics.unknownPageFilesCount} 份页数待测`
+      : `${metrics.totalPages} 页内容`;
+
+  const progressBadgeText =
+    batchProgress && batchProgress.total > 0
+      ? ` (${batchProgress.completed}/${batchProgress.total})`
+      : '';
+
   return (
     <div className="main-workspace-inner">
       {/* 顶部工具条 */}
       <div className="action-toolbar">
         <div className="toolbar-left">
           <div className="batch-selection-box">
-            <input
-              type="checkbox"
-              className="checkbox"
+            <QueueCheckbox
               checked={isAllSelected}
+              indeterminate={isIndeterminate}
               disabled={isPrinting || items.length === 0}
-              onChange={(e) => handleToggleSelectAll(e.target.checked)}
+              ariaLabel="全选或取消全选队列文件"
+              onToggle={(checked) => handleToggleSelectAll(checked)}
             />
             <span className="selection-count-text">已选 {validSelectedIds.size} 项</span>
           </div>
 
           <div className="batch-actions-group" ref={batchMenuContainerRef}>
-            <button
-              type="button"
-              className={`btn-batch-trigger ${batchMenuOpen ? 'active' : ''}`}
-              disabled={!hasSelection || isPrinting}
-              onClick={() => setBatchMenuOpen((prev) => !prev)}
+            <Tooltip
+              title={
+                hasSelection
+                  ? undefined
+                  : '请先在下方列表勾选文件，再批量配置打印参数'
+              }
             >
-              <SlidersHorizontal size={13} />
-              <span>批量设置 {hasSelection ? `(${validSelectedIds.size})` : ''}</span>
-              <ChevronDown size={13} className={`caret-down ${batchMenuOpen ? 'open' : ''}`} />
-            </button>
+              <span>
+                <button
+                  type="button"
+                  className={`btn-batch-trigger ${batchMenuOpen ? 'active' : ''}`}
+                  disabled={!hasSelection || isPrinting}
+                  onClick={() => setBatchMenuOpen((prev) => !prev)}
+                >
+                  <SlidersHorizontal size={13} />
+                  <span>批量设置 {hasSelection ? `(${validSelectedIds.size})` : ''}</span>
+                  <ChevronDown size={13} className={`caret-down ${batchMenuOpen ? 'open' : ''}`} />
+                </button>
+              </span>
+            </Tooltip>
 
             {/* 悬浮弹窗面板 */}
             {batchMenuOpen && (
@@ -485,48 +683,73 @@ export function PrintQueue({
 
                 <div className="batch-pop-section">
                   <div className="batch-pop-label">页码范围（仅 PDF / Office）</div>
-                  <select
-                    aria-label="批量页码范围预设"
-                    className="batch-page-range-select"
+                  <FloatingSelect
                     value={batchPageRangeMode}
-                    disabled={batchPageApplying}
-                    onChange={(event) =>
-                      setBatchPageRangeMode(event.target.value as typeof batchPageRangeMode)
+                    options={BATCH_PAGE_RANGE_OPTIONS}
+                    onSelect={(nextMode) =>
+                      setBatchPageRangeMode(nextMode as typeof batchPageRangeMode)
                     }
-                  >
-                    <option value="all">全部页</option>
-                    <option value="odd">仅奇数页</option>
-                    <option value="even">仅偶数页</option>
-                    <option value="first">只打前 N 页</option>
-                    <option value="custom">自定义页码</option>
-                  </select>
+                    ariaLabel="批量页码范围预设"
+                    triggerClassName="printer-selector-btn batch-range-trigger"
+                    triggerTitle="选择批量页码预设"
+                    disabled={batchPageApplying}
+                    triggerContent={
+                      <>
+                        <span className="printer-active-name">{activeRangeOptionLabel}</span>
+                        <ChevronDown size={14} className="caret-icon" />
+                      </>
+                    }
+                  />
                   {batchPageRangeMode === 'first' && (
-                    <label className="batch-page-range-input-row">
-                      <span>前</span>
-                      <input
-                        aria-label="前 N 页的 N"
-                        type="number"
-                        min={1}
-                        max={999999}
-                        value={batchPageCount}
-                        disabled={batchPageApplying}
-                        onChange={(event) => setBatchPageCount(Number(event.target.value))}
-                      />
+                    <div className="batch-page-range-input-row">
+                      <span>只打印前</span>
+                      <div className="stepper-input batch-range-stepper">
+                        <button
+                          type="button"
+                          className="stepper-btn"
+                          disabled={batchPageApplying}
+                          aria-label="减少前 N 页数量"
+                          onClick={() => setBatchPageCount((c) => Math.max(1, c - 1))}
+                        >
+                          -
+                        </button>
+                        <input
+                          aria-label="前 N 页的 N"
+                          type="text"
+                          inputMode="numeric"
+                          className="stepper-num-input"
+                          value={batchPageCount}
+                          disabled={batchPageApplying}
+                          onChange={(event) => {
+                            const digits = event.target.value.replace(/[^\d]/g, '');
+                            setBatchPageCount(digits ? Math.max(1, Number(digits)) : 1);
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="stepper-btn"
+                          disabled={batchPageApplying}
+                          aria-label="增加前 N 页数量"
+                          onClick={() => setBatchPageCount((c) => Math.min(9999, c + 1))}
+                        >
+                          +
+                        </button>
+                      </div>
                       <span>页</span>
-                    </label>
+                    </div>
                   )}
                   {batchPageRangeMode === 'custom' && (
                     <input
                       aria-label="自定义页码表达式"
                       className="batch-page-range-expression"
                       value={batchPageExpression}
-                      placeholder="例如 1,3,5-8"
+                      placeholder="例如 1, 3, 5-8"
                       disabled={batchPageApplying}
                       onChange={(event) => setBatchPageExpression(event.target.value)}
                     />
                   )}
                   <div className="batch-page-range-hint">
-                    图片、文本等其他类型会跳过并提示；前 N 页按每份文档页数截断。
+                    图片、文本会自动跳过；前 N 页按每份文档真实页数自动截断。
                   </div>
                   <button
                     type="button"
@@ -534,32 +757,40 @@ export function PrintQueue({
                     disabled={batchPageApplying || targetIds.length === 0}
                     onClick={() => void handleApplyBatchPageRange()}
                   >
-                    {batchPageApplying ? '正在准备并应用…' : '应用页码范围'}
+                    {batchPageApplying
+                      ? batchRangeProgressText ?? '正在准备并应用…'
+                      : '应用页码范围'}
                   </button>
                 </div>
 
                 {/* 色彩设置 */}
                 <div className="batch-pop-section">
-                  <div className="batch-pop-label">色彩模式</div>
+                  <div className="batch-pop-label">色彩模式（点击即套用）</div>
                   <div className="batch-pop-btns">
                     <button
                       type="button"
-                      className="btn-batch-pop"
+                      className={`btn-batch-pop ${
+                        sharedSelection?.sharedColor === 'monochrome' ? 'is-current' : ''
+                      }`}
                       onClick={() => {
                         onBatchUpdateOverride(targetIds, { colorMode: 'monochrome' });
                       }}
                     >
-                      ⚫ 设为黑白
+                      <CircleDot size={12} />
+                      <span>设为黑白</span>
                     </button>
                     <button
                       type="button"
-                      className="btn-batch-pop"
+                      className={`btn-batch-pop ${
+                        sharedSelection?.sharedColor === 'color' ? 'is-current' : ''
+                      }`}
                       disabled={!colorEnabled}
                       onClick={() => {
                         onBatchUpdateOverride(targetIds, { colorMode: 'color' });
                       }}
                     >
-                      🎨 设为彩色
+                      <Palette size={12} />
+                      <span>设为彩色</span>
                     </button>
                   </div>
                 </div>
@@ -570,16 +801,21 @@ export function PrintQueue({
                   <div className="batch-pop-btns">
                     <button
                       type="button"
-                      className="btn-batch-pop"
+                      className={`btn-batch-pop ${
+                        sharedSelection?.sharedSides === 'simplex' ? 'is-current' : ''
+                      }`}
                       onClick={() => {
                         onBatchUpdateOverride(targetIds, { sidesMode: 'simplex' });
                       }}
                     >
-                      📃 单面
+                      <File size={12} />
+                      <span>单面</span>
                     </button>
                     <button
                       type="button"
-                      className="btn-batch-pop"
+                      className={`btn-batch-pop ${
+                        sharedSelection?.sharedSides === 'duplex-long' ? 'is-current' : ''
+                      }`}
                       disabled={!duplexEnabled || duplexTargetIds.length === 0}
                       onClick={() => {
                         onBatchUpdateOverride(duplexTargetIds, {
@@ -588,11 +824,14 @@ export function PrintQueue({
                         });
                       }}
                     >
-                      📄 双面长边
+                      <BookOpen size={12} />
+                      <span>双面长边</span>
                     </button>
                     <button
                       type="button"
-                      className="btn-batch-pop"
+                      className={`btn-batch-pop ${
+                        sharedSelection?.sharedSides === 'duplex-short' ? 'is-current' : ''
+                      }`}
                       disabled={!duplexEnabled || duplexTargetIds.length === 0}
                       onClick={() => {
                         onBatchUpdateOverride(duplexTargetIds, {
@@ -601,7 +840,8 @@ export function PrintQueue({
                         });
                       }}
                     >
-                      📑 双面短边
+                      <Files size={12} />
+                      <span>双面短边</span>
                     </button>
                   </div>
                 </div>
@@ -611,38 +851,44 @@ export function PrintQueue({
                   <div className="batch-pop-section">
                     <div className="batch-pop-label">纸张来源</div>
                     <div className="batch-pop-btns">
-                      {paperSourceChoices.map((choice) => (
-                        <button
-                          key={choice.code ?? 'auto'}
-                          type="button"
-                          className="btn-batch-pop"
-                          onClick={() => {
-                            const applicableIds = targetIds.filter((id) => {
-                              const target = items.find((entry) => entry.id === id);
-                              return target
-                                ? resolvePaperSourceAvailability({
-                                    printer,
-                                    kind: target.kind,
-                                  }).enabled
-                                : false;
-                            });
-                            if (applicableIds.length === 0) {
-                              message.warning('所选文件均无法指定纸张来源');
-                              return;
-                            }
-                            if (applicableIds.length < targetIds.length) {
-                              message.warning(
-                                `${targetIds.length - applicableIds.length} 个文件不支持纸张来源，已跳过`,
-                              );
-                            }
-                            onBatchUpdateOverride(applicableIds, {
-                              paperSource: choice.code,
-                            });
-                          }}
-                        >
-                          {choice.code === null ? '🔄' : '📥'} {choice.label}
-                        </button>
-                      ))}
+                      {paperSourceChoices.map((choice) => {
+                        const isCurrent =
+                          sharedSelection?.sharedPaperSource.matched &&
+                          sharedSelection.sharedPaperSource.code === choice.code;
+                        return (
+                          <button
+                            key={choice.code ?? 'auto'}
+                            type="button"
+                            className={`btn-batch-pop ${isCurrent ? 'is-current' : ''}`}
+                            onClick={() => {
+                              const applicableIds = targetIds.filter((id) => {
+                                const target = items.find((entry) => entry.id === id);
+                                return target
+                                  ? resolvePaperSourceAvailability({
+                                      printer,
+                                      kind: target.kind,
+                                    }).enabled
+                                  : false;
+                              });
+                              if (applicableIds.length === 0) {
+                                message.warning('所选文件均无法指定纸张来源');
+                                return;
+                              }
+                              if (applicableIds.length < targetIds.length) {
+                                message.warning(
+                                  `${targetIds.length - applicableIds.length} 个文件不支持纸张来源，已跳过`,
+                                );
+                              }
+                              onBatchUpdateOverride(applicableIds, {
+                                paperSource: choice.code,
+                              });
+                            }}
+                          >
+                            {choice.code === null ? <RefreshCw size={11} /> : <Inbox size={11} />}
+                            <span>{choice.label}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -653,15 +899,17 @@ export function PrintQueue({
                   <div className="batch-pop-btns">
                     {(
                       [
-                        { mode: 'fit', label: '📐 适合页面' },
-                        { mode: 'actual', label: '📏 实际大小' },
-                        { mode: 'shrink', label: '↘ 仅缩小' },
+                        { mode: 'fit', label: '适合页面', icon: <Maximize2 size={11} /> },
+                        { mode: 'actual', label: '实际大小', icon: <Scan size={11} /> },
+                        { mode: 'shrink', label: '仅缩小', icon: <Minimize2 size={11} /> },
                       ] as const
                     ).map((option) => (
                       <button
                         key={option.mode}
                         type="button"
-                        className="btn-batch-pop"
+                        className={`btn-batch-pop ${
+                          sharedSelection?.sharedScale === option.mode ? 'is-current' : ''
+                        }`}
                         onClick={() => {
                           const applicableIds = targetIds.filter((id) => {
                             const target = items.find((entry) => entry.id === id);
@@ -683,7 +931,8 @@ export function PrintQueue({
                           });
                         }}
                       >
-                        {option.label}
+                        {option.icon}
+                        <span>{option.label}</span>
                       </button>
                     ))}
                   </div>
@@ -714,7 +963,8 @@ export function PrintQueue({
                             });
                           }}
                         >
-                          {option.label}
+                          <FileSpreadsheet size={11} />
+                          <span>{option.label}</span>
                         </button>
                       ))}
                     </div>
@@ -736,7 +986,7 @@ export function PrintQueue({
                             });
                           }}
                         >
-                          {option.label}
+                          <span>{option.label}</span>
                         </button>
                       ))}
                     </div>
@@ -766,7 +1016,8 @@ export function PrintQueue({
                             });
                           }}
                         >
-                          {option.label}
+                          <Presentation size={11} />
+                          <span>{option.label}</span>
                         </button>
                       ))}
                     </div>
@@ -777,10 +1028,11 @@ export function PrintQueue({
                 <div className="batch-pop-section">
                   <div className="batch-pop-label">打印份数</div>
                   <div className="batch-copies-row">
-                    <div className="stepper-input" style={{ width: '100px' }}>
+                    <div className="stepper-input batch-copies-stepper">
                       <button
                         type="button"
                         className="stepper-btn"
+                        aria-label="减少批量份数"
                         onClick={() => setBatchCopies((c) => Math.max(1, c - 1))}
                       >
                         -
@@ -789,6 +1041,7 @@ export function PrintQueue({
                       <button
                         type="button"
                         className="stepper-btn"
+                        aria-label="增加批量份数"
                         onClick={() => setBatchCopies((c) => Math.min(99, c + 1))}
                       >
                         +
@@ -796,8 +1049,7 @@ export function PrintQueue({
                     </div>
                     <button
                       type="button"
-                      className="btn-batch-pop active-btn"
-                      style={{ flex: 1 }}
+                      className="btn-batch-pop active-btn batch-copies-apply"
                       onClick={() => {
                         onBatchUpdateOverride(targetIds, { copies: batchCopies });
                       }}
@@ -809,32 +1061,45 @@ export function PrintQueue({
 
                 <div className="batch-pop-divider" />
 
-                <button
-                  type="button"
-                  className="btn-batch-pop btn-batch-pop-danger"
-                  onClick={() => {
+                <Popconfirm
+                  title={`确定移除已勾选的 ${targetIds.length} 个文件吗？`}
+                  okText="移除"
+                  cancelText="取消"
+                  okButtonProps={{ danger: true }}
+                  onConfirm={() => {
                     onBatchRemove(targetIds);
                     setSelectedIds(new Set());
                     setBatchMenuOpen(false);
                   }}
                 >
-                  <Trash2 size={13} /> 批量移除 ({targetLabel})
-                </button>
+                  <button type="button" className="btn-batch-pop btn-batch-pop-danger">
+                    <Trash2 size={13} /> 批量移除 ({targetLabel})
+                  </button>
+                </Popconfirm>
               </div>
             )}
 
-            <button
-              type="button"
-              className="btn-batch btn-batch-danger"
+            <Popconfirm
+              title={`确定移除已勾选的 ${targetIds.length} 个文件吗？`}
               disabled={!hasSelection || isPrinting}
-              onClick={() => {
+              okText="移除"
+              cancelText="取消"
+              okButtonProps={{ danger: true }}
+              onConfirm={() => {
                 onBatchRemove(targetIds);
                 setSelectedIds(new Set());
               }}
-              title="批量删除"
             >
-              <Trash2 size={13} />
-            </button>
+              <button
+                type="button"
+                className="btn-batch btn-batch-danger"
+                disabled={!hasSelection || isPrinting}
+                aria-label="批量删除已选文件"
+                title={hasSelection ? `批量删除已选 ${targetIds.length} 项` : '请先勾选要删除的文件'}
+              >
+                <Trash2 size={13} />
+              </button>
+            </Popconfirm>
           </div>
 
           <div className="sort-controls">
@@ -875,25 +1140,27 @@ export function PrintQueue({
             >
               {activeSortDirection === 'asc' ? '↑ 正序' : '↓ 反序'}
             </button>
-            <button
-              type="button"
-              className="btn-sort-apply"
-              disabled={sortDisabled}
-              title="按当前规则强制重排，会覆盖手动拖拽的顺序"
-              onClick={() => applySort(activeSortField, activeSortDirection)}
-            >
-              重排
-            </button>
+            {manualOrder && (
+              <button
+                type="button"
+                className="btn-sort-apply"
+                disabled={sortDisabled}
+                title="放弃手动拖拽顺序，恢复按当前规则自动归位"
+                onClick={() => applySort(activeSortField, activeSortDirection)}
+              >
+                恢复自动归位
+              </button>
+            )}
             {sortRule && (
               <span
                 className={`sort-manual-hint ${manualOrder ? 'is-manual' : 'is-auto'}`}
                 title={
                   manualOrder
-                    ? '已手动调整顺序；点「重排」可恢复按当前规则自动归位'
-                    : '自动归位：新拖入的文件按当前排序字段就位；拖拽行首手柄即切为手动'
+                    ? '已手动调整顺序；点击「恢复自动归位」可重新按当前规则排序'
+                    : '自动归位：新拖入文件按当前排序字段自动就位；拖拽行首手柄即切为手动顺序'
                 }
               >
-                {manualOrder ? '手动顺序' : '自动'}
+                {manualOrder ? '手动顺序' : '自动归位'}
               </span>
             )}
           </div>
@@ -906,9 +1173,16 @@ export function PrintQueue({
             <span>{metrics.totalFiles} 个文件</span>
           </div>
           <span className="eco-stat-divider">•</span>
-          <div className="eco-stat">
+          <div
+            className="eco-stat"
+            title={
+              metrics.unknownPageFilesCount > 0
+                ? `其中 ${metrics.unknownPageFilesCount} 个 Office 文档将在预览或打印转换后精确统计页数`
+                : undefined
+            }
+          >
             <BookOpen size={14} />
-            <span>{metrics.totalPages} 页内容</span>
+            <span>{pagesSummaryLabel}</span>
           </div>
           {metrics.savedSheets > 0 && (
             <>
@@ -916,7 +1190,7 @@ export function PrintQueue({
               <div className="eco-stat eco-stat-highlight">
                 <Leaf size={14} />
                 <span>
-                  🌱 双面节约 {metrics.savedSheets} 页 ({metrics.savingPercentage}%)
+                  节约 {metrics.savedSheets} 张纸 ({metrics.savingPercentage}%)
                 </span>
               </div>
             </>
@@ -924,28 +1198,46 @@ export function PrintQueue({
         </div>
 
         <div className="toolbar-right">
-          <button
-            type="button"
-            className="btn-ghost-danger"
+          <Popconfirm
+            title={`确定清空当前队列中的 ${items.length} 个文件吗？`}
+            description="清空后所有单文件独立设置也将一并移除。"
             disabled={isPrinting || items.length === 0}
-            onClick={onClearQueue}
+            okText="确认清空"
+            cancelText="取消"
+            okButtonProps={{ danger: true }}
+            onConfirm={() => {
+              onClearQueue();
+              setSelectedIds(new Set());
+            }}
           >
-            <Trash size={14} /> 清空
-          </button>
+            <button
+              type="button"
+              className="btn-ghost-danger"
+              disabled={isPrinting || items.length === 0}
+            >
+              <Trash size={14} /> 清空
+            </button>
+          </Popconfirm>
 
           {isPrinting && (
-            <Button
-              size="small"
-              icon={isPaused ? <Play size={14} /> : <Pause size={14} />}
+            <button
+              type="button"
+              className="btn-toolbar-control"
               onClick={isPaused ? onResumePrint : onPausePrint}
             >
-              {isPaused ? '继续' : '暂停'}
-            </Button>
+              {isPaused ? <Play size={14} /> : <Pause size={14} />}
+              <span>{isPaused ? '继续' : '暂停'}</span>
+            </button>
           )}
           {isPrinting && (
-            <Button size="small" danger icon={<Square size={14} />} onClick={onCancelPrint}>
-              停止
-            </Button>
+            <button
+              type="button"
+              className="btn-toolbar-stop"
+              onClick={onCancelPrint}
+            >
+              <Square size={13} />
+              <span>停止</span>
+            </button>
           )}
           <button
             type="button"
@@ -960,7 +1252,9 @@ export function PrintQueue({
                 ) : (
                   <Loader2 size={16} className="spin" />
                 )}
-                <span>{isPaused ? '已暂停' : '打印中...'}</span>
+                <span>
+                  {isPaused ? `已暂停${progressBadgeText}` : `打印中${progressBadgeText}`}
+                </span>
               </>
             ) : (
               <>
@@ -981,13 +1275,12 @@ export function PrintQueue({
             </div>
             <div className="empty-title">队列为空</div>
             <div className="empty-subtitle">
-              请在左侧拖放文件、选择文件或通过 Windows 资源管理器右键“发送到”追加
+              请在左侧拖放文件/文件夹、点击选择，或通过 Windows 资源管理器右键菜单追加
             </div>
             {onPickFiles && (
               <button
                 type="button"
-                className="btn-secondary"
-                style={{ marginTop: '12px', padding: '0 12px' }}
+                className="btn-secondary empty-pick-btn"
                 onClick={onPickFiles}
               >
                 选择文件追加
@@ -1017,7 +1310,8 @@ export function PrintQueue({
               {items.map((item, index) => {
                 const isSelected = validSelectedIds.has(item.id);
                 const resolved = mergePrintSettings(globalSettings, item.override);
-                const isColorOverridden = item.override.colorMode !== undefined;
+                const isColorLocked = item.kind === 'text' || item.kind === 'unknown';
+                const isColorOverridden = item.override.colorMode !== undefined && !isColorLocked;
                 const isSidesOverridden = item.override.sidesMode !== undefined;
                 const isRangeOverridden = item.override.pageRange !== undefined;
                 const isCopiesOverridden = item.override.copies !== undefined;
@@ -1062,6 +1356,16 @@ export function PrintQueue({
                   kind: item.kind,
                 });
                 const effectiveSides = effectiveSidesMode(resolved.sidesMode, itemDuplex);
+                const hasAnyOverride =
+                  isColorOverridden ||
+                  isSidesOverridden ||
+                  isRangeOverridden ||
+                  isCopiesOverridden ||
+                  (isPaperSourceOverridden && itemPaperSourceAvailability.enabled) ||
+                  isPageScaleOverridden ||
+                  hasExcelScale ||
+                  hasExcelOrientation ||
+                  hasPptLayout;
 
                 const rowTime =
                   timeField === null
@@ -1093,6 +1397,22 @@ export function PrintQueue({
                       isDragSource ? 'dragging' : ''
                     } ${dragState && !isDragSource ? 'drag-shifting' : ''}`}
                     style={dragState ? { transform: `translateY(${rowShift}px)` } : undefined}
+                    onDoubleClick={(event) => {
+                      if (isPrinting) return;
+                      const target = event.target as HTMLElement;
+                      if (
+                        target.closest(
+                          'button, input, label, .quick-chip, .scope-reset-btn',
+                        )
+                      ) {
+                        return;
+                      }
+                      if (previewBlockedReason === null) {
+                        onPreview(item.id);
+                      } else {
+                        onOpenSettings(item.id);
+                      }
+                    }}
                   >
                     <button
                       type="button"
@@ -1110,17 +1430,20 @@ export function PrintQueue({
                     </button>
 
                     <div className="row-check-cell">
-                      <input
-                        type="checkbox"
-                        className="checkbox"
+                      <QueueCheckbox
                         checked={isSelected}
                         disabled={isPrinting}
-                        onChange={(e) => handleToggleItem(item.id, e.target.checked)}
+                        ariaLabel={`勾选 ${item.fileName}（按住 Shift 点击可区间连选）`}
+                        onToggle={(checked, shiftKey) =>
+                          handleToggleItem(index, item.id, checked, shiftKey)
+                        }
                       />
                     </div>
 
-
-                    <div className="file-info-cell">
+                    <div
+                      className="file-info-cell"
+                      title="双击快速预览或打开单文件设置"
+                    >
                       <div className={`file-type-icon ${kindInfo.className}`}>
                         {kindInfo.text}
                       </div>
@@ -1136,10 +1459,11 @@ export function PrintQueue({
 
                     <div>
                       <span className="page-count-badge">
-                        <FileText size={12} style={{ opacity: 0.6 }} />
-                        {item.pageCount !== null ? `${item.pageCount} 页` : '—'}
+                        <FileText size={12} className="page-count-icon" />
+                        {item.pageCount !== null ? `${item.pageCount} 页` : '待测'}
                       </span>
                     </div>
+
                     {/* 时间列：仅在按时间排序时展开，其余模式折成零宽轨道 */}
                     <div
                       className="time-cell"
@@ -1163,34 +1487,58 @@ export function PrintQueue({
                     <div className="inline-settings-cell">
                       <div className="quick-toggle-bar">
                         <span
-                          className={`quick-chip ${isColorOverridden ? 'active-override' : ''}`}
+                          className={`quick-chip is-toggle ${
+                            isColorOverridden ? 'active-override' : ''
+                          } ${isColorLocked ? 'locked' : ''}`}
                           onClick={() => handleQuickToggleColor(item)}
-                          title="点击快速切换色彩模式"
+                          title={
+                            isColorLocked
+                              ? '文本由关联程序打印，无法强制切换色彩'
+                              : '点击直接切换黑白 / 彩色'
+                          }
                         >
-                          {resolved.colorMode === 'color' ? '🎨 彩色' : '⚫ 黑白'}
+                          {resolved.colorMode === 'color' && !isColorLocked ? (
+                            <>
+                              <Palette size={11} />
+                              <span>彩色</span>
+                            </>
+                          ) : (
+                            <>
+                              <CircleDot size={11} />
+                              <span>{isColorLocked ? '随关联程序' : '黑白'}</span>
+                            </>
+                          )}
                         </span>
                         <span
-                          className={`quick-chip ${isSidesOverridden ? 'active-override' : ''} ${
-                            itemDuplex.enabled ? '' : 'locked'
-                          }`}
+                          className={`quick-chip is-toggle ${
+                            isSidesOverridden ? 'active-override' : ''
+                          } ${itemDuplex.enabled ? '' : 'locked'}`}
                           onClick={() => handleQuickToggleSides(item)}
                           title={
                             itemDuplex.enabled
-                              ? '点击快速切换单双面'
+                              ? '点击直接切换单面 / 双面'
                               : `${itemDuplex.reason}；已按实际能力显示为单面`
                           }
                         >
-                          {effectiveSides === 'duplex'
-                            ? `📄 双面(${resolved.flipMode === 'shortEdge' ? '短边' : '长边'})`
-                            : itemDuplex.enabled
-                              ? '📃 单面'
-                              : '📃 单面（类型限制）'}
+                          {effectiveSides === 'duplex' ? (
+                            <>
+                              <BookOpen size={11} />
+                              <span>
+                                双面({resolved.flipMode === 'shortEdge' ? '短边' : '长边'})
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <File size={11} />
+                              <span>{itemDuplex.enabled ? '单面' : '单面(受限)'}</span>
+                            </>
+                          )}
                         </span>
                         {isCopiesOverridden && (
                           <span
                             className="quick-chip active-override"
                             onClick={() => onOpenSettings(item.id)}
-                            title="份数覆盖"
+                            title="点击在抽屉中修改份数"
                           >
                             {resolved.copies} 份
                           </span>
@@ -1199,9 +1547,12 @@ export function PrintQueue({
                           <span
                             className="quick-chip active-override"
                             onClick={() => onOpenSettings(item.id)}
-                            title="纸张来源覆盖"
+                            title="点击在抽屉中修改纸张来源"
                           >
-                            📥 {describePaperSource(printer, effectivePaperSource, paperSourceLabels)}
+                            <Inbox size={11} />
+                            <span>
+                              {describePaperSource(printer, effectivePaperSource, paperSourceLabels)}
+                            </span>
                           </span>
                         )}
                         {showPageScaleChip && (
@@ -1210,7 +1561,8 @@ export function PrintQueue({
                             onClick={() => onOpenSettings(item.id)}
                             title="点击在抽屉中调整页面缩放"
                           >
-                            📐 {describePageScaleMode(resolved.pageScaleMode)}
+                            <Maximize2 size={11} />
+                            <span>{describePageScaleMode(resolved.pageScaleMode)}</span>
                           </span>
                         )}
                         {excelSummaryParts.length > 0 && (
@@ -1219,7 +1571,8 @@ export function PrintQueue({
                             onClick={() => onOpenSettings(item.id)}
                             title="点击在抽屉中调整 Excel 页面排版"
                           >
-                            📊 {excelSummaryParts.join(' · ')}
+                            <FileSpreadsheet size={11} />
+                            <span>{excelSummaryParts.join(' · ')}</span>
                           </span>
                         )}
                         {hasPptLayout && (
@@ -1228,7 +1581,8 @@ export function PrintQueue({
                             onClick={() => onOpenSettings(item.id)}
                             title="点击在抽屉中调整 PPT 版面"
                           >
-                            🖼 每页 2 张
+                            <Presentation size={11} />
+                            <span>每页 2 张</span>
                           </span>
                         )}
                         <span
@@ -1239,18 +1593,28 @@ export function PrintQueue({
                           {describePageRange(resolved.pageRange)}
                         </span>
                       </div>
-                      <span className="scope-note">
-                        {isColorOverridden ||
-                        isSidesOverridden ||
-                        isRangeOverridden ||
-                        isCopiesOverridden ||
-                        (isPaperSourceOverridden && itemPaperSourceAvailability.enabled) ||
-                        isPageScaleOverridden ||
-                        hasExcelScale ||
-                        hasExcelOrientation || hasPptLayout
-                          ? '⚡ 含有独立覆盖'
-                          : '· 继承公共设置'}
-                      </span>
+                      <div className="scope-note-row">
+                        <span className="scope-note">
+                          {hasAnyOverride ? (
+                            <>
+                              <Sparkles size={10} className="scope-override-icon" /> 独立覆盖
+                            </>
+                          ) : (
+                            '· 继承公共设置'
+                          )}
+                        </span>
+                        {hasAnyOverride && !isPrinting && (
+                          <button
+                            type="button"
+                            className="scope-reset-btn"
+                            title="清除此文件的所有独立覆盖，恢复继承左侧公共设置"
+                            onClick={() => onUpdateOverride(item.id, {})}
+                          >
+                            <RotateCcw size={10} />
+                            <span>恢复默认</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="status-cell">
@@ -1259,49 +1623,50 @@ export function PrintQueue({
 
                     <div className="actions-cell">
                       {previewBlockedReason === null ? (
-                        <button
-                          type="button"
-                          className="btn-row-action preview"
-                          title="快速预览（只看页面，不改打印设置）"
-                          aria-label={`快速预览 ${item.fileName}`}
-                          disabled={isPrinting}
-                          onClick={() => onPreview(item.id)}
-                        >
-                          <Eye size={14} />
-                        </button>
+                        <Tooltip title="快速预览（只看页面，不改设置）" mouseEnterDelay={0.35}>
+                          <button
+                            type="button"
+                            className="btn-row-action preview"
+                            aria-label={`快速预览 ${item.fileName}`}
+                            disabled={isPrinting}
+                            onClick={() => onPreview(item.id)}
+                          >
+                            <Eye size={14} />
+                          </button>
+                        </Tooltip>
                       ) : (
-                        // 不支持预览的类型不提供按钮，只留一个不可点击的提示，
-                        // 悬停可看到具体原因（图片/文本各自的原因不同）。
                         <Tooltip title={previewBlockedReason} placement="top">
                           <span
                             className="row-action-note"
                             role="note"
                             aria-label={`${item.fileName} 不支持页面预览：${previewBlockedReason}`}
-                            title={previewBlockedReason}
                           >
                             <EyeOff size={13} />
-                            <span>不可预览</span>
                           </span>
                         </Tooltip>
                       )}
-                      <button
-                        type="button"
-                        className="btn-row-action"
-                        title="单文件高级设置"
-                        disabled={isPrinting}
-                        onClick={() => onOpenSettings(item.id)}
-                      >
-                        <SlidersHorizontal size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-row-action danger"
-                        title="移除此文件"
-                        disabled={isPrinting}
-                        onClick={() => onRemove(item.id)}
-                      >
-                        <Trash2 size={14} />
-                      </button>
+                      <Tooltip title="单文件高级设置" mouseEnterDelay={0.35}>
+                        <button
+                          type="button"
+                          className="btn-row-action"
+                          aria-label={`单文件高级设置 ${item.fileName}`}
+                          disabled={isPrinting}
+                          onClick={() => onOpenSettings(item.id)}
+                        >
+                          <SlidersHorizontal size={14} />
+                        </button>
+                      </Tooltip>
+                      <Tooltip title="移除此文件" mouseEnterDelay={0.35}>
+                        <button
+                          type="button"
+                          className="btn-row-action danger"
+                          aria-label={`移除 ${item.fileName}`}
+                          disabled={isPrinting}
+                          onClick={() => onRemove(item.id)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </Tooltip>
                     </div>
                   </div>
                 );

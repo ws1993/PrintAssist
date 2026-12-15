@@ -63,7 +63,7 @@ export function QuickPreviewModal({ item, onClose }: QuickPreviewModalProps) {
       open
       onCancel={onClose}
       width={640}
-      destroyOnClose
+      destroyOnHidden
       footer={
         <div className="quick-preview-footer">
           <Typography.Text type="secondary" className="quick-preview-footer-hint">

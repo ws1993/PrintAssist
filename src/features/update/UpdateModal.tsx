@@ -20,6 +20,7 @@ const { Text } = Typography;
 export interface UpdateInfo {
   available: boolean;
   version?: string;
+  body?: string;
   downloadUrl?: string;
   downloadSize?: number;
 }
@@ -115,7 +116,7 @@ export function UpdateModal({ open, updateInfo, proxyConfig, onClose }: UpdateMo
       maskClosable={!isDownloading}
       keyboard={!isDownloading}
       className="update-modal"
-      destroyOnClose
+      destroyOnHidden
     >
       <div className="update-modal-content">
         <div className="update-modal-header">
@@ -129,8 +130,20 @@ export function UpdateModal({ open, updateInfo, proxyConfig, onClose }: UpdateMo
             {updateInfo?.version && (
               <span className="update-modal-version-badge">v{updateInfo.version}</span>
             )}
+            {typeof updateInfo?.downloadSize === 'number' && updateInfo.downloadSize > 0 && (
+              <span className="update-modal-size-badge">
+                {formatFileSize(updateInfo.downloadSize)}
+              </span>
+            )}
           </div>
         </div>
+
+        {!hasError && !isDownloading && updateInfo?.body && updateInfo.body.trim() && (
+          <div className="update-modal-notes" aria-label="版本更新说明">
+            <div className="update-modal-notes-title">本次更新内容</div>
+            <div className="update-modal-notes-body">{updateInfo.body.trim()}</div>
+          </div>
+        )}
 
         {hasError && (
           <div className="update-modal-error">
@@ -146,8 +159,8 @@ export function UpdateModal({ open, updateInfo, proxyConfig, onClose }: UpdateMo
             <Progress
               percent={progress.percent}
               status="active"
-              strokeColor="#1557d0"
-              trailColor="#e8eef5"
+              strokeColor="#1e5eff"
+              trailColor="#e2e8f0"
               showInfo={false}
             />
             <div className="update-modal-progress-info">

@@ -264,6 +264,27 @@ describe('queueReducer', () => {
     expect(state.items[0].pageCount).toBeNull();
   });
 
+  it('set_item_page_count returns identical state reference when page count is unchanged', () => {
+    let state = queueReducer(createEmptyQueueState(), {
+      type: 'append_files',
+      paths: ['C:\\docs\\a.pdf'],
+    });
+    const id = state.items[0].id;
+    state = queueReducer(state, {
+      type: 'set_item_page_count',
+      id,
+      pageCount: 5,
+      pageRangeSupported: true,
+    });
+    const next = queueReducer(state, {
+      type: 'set_item_page_count',
+      id,
+      pageCount: 5,
+      pageRangeSupported: true,
+    });
+    expect(next).toBe(state);
+  });
+
 });
 
 
