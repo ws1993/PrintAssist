@@ -11,6 +11,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import datetime
 import re
 from pathlib import Path
 
@@ -111,6 +112,64 @@ def update_cargo_lock(path: Path, new_version: str) -> None:
     path.write_text(updated, encoding="utf-8", newline="")
 
 
+
+def finalize_changelog(root: Path, new_version: str) -> None:
+    """Lock the [未发布] section to [new_version] and open a fresh unreleased section."""
+    path = root / "CHANGELOG.md"
+    if not path.is_file():
+        raise SystemExit("Missing CHANGELOG.md. Add the unreleased section before releasing.")
+    text = path.read_text(encoding="utf-8")
+    lines = text.replace("\r\n", "\n").split("\n")
+
+    unreleased_index = None
+    for index, line in enumerate(lines):
+        if re.match(r"^##\s+\[(未发布|Unreleased)\]", line):
+            unreleased_index = index
+            break
+    if unreleased_index is None:
+        raise SystemExit("CHANGELOG.md has no [unreleased] section; cannot build release notes.")
+
+    section_end = len(lines)
+    for index in range(unreleased_index + 1, len(lines)):
+        if re.match(r"^##\s+\[", lines[index]):
+            section_end = index
+            break
+
+    section_lines = lines[unreleased_index + 1 : section_end]
+    while section_lines and not section_lines[0].strip():
+        section_lines.pop(0)
+    while section_lines and not section_lines[-1].strip():
+        section_lines.pop()
+    has_body = any(line.strip() and not re.match(r"^###\s+", line) for line in section_lines)
+    if not has_body:
+        raise SystemExit("CHANGELOG.md unreleased section is empty; write the release notes first.")
+    if re.search(rf"^##\s+\[{re.escape(new_version)}\]", text, flags=re.MULTILINE):
+        raise SystemExit(f"CHANGELOG.md already has a section for {new_version}.")
+
+    date = datetime.date.today().isoformat()
+    fresh = [
+        "## [未发布]",
+        "",
+        "### 新增",
+        "",
+        "### 修复",
+        "",
+        "### 优化",
+        "",
+        "### 调整",
+        "",
+    ]
+    updated_lines = (
+        lines[:unreleased_index]
+        + fresh
+        + [f"## [{new_version}] - {date}"]
+        + section_lines
+        + [""]
+        + lines[section_end:]
+    )
+    path.write_text("\n".join(updated_lines), encoding="utf-8", newline="\n")
+
+
 def repo_root_from_script() -> Path:
     """Locate the project root regardless of where this skill folder lives.
 
@@ -155,6 +214,7 @@ def main(argv: list[str] | None = None) -> int:
         if not required_path.is_file():
             raise SystemExit(f"Missing required file: {required_path}")
 
+    finalize_changelog(root, new_version)
     replace_first_json_version(package_json, new_version)
     update_package_lock(package_lock, new_version)
     update_cargo_toml(cargo_toml, new_version)
@@ -167,6 +227,7 @@ def main(argv: list[str] | None = None) -> int:
     print("  src-tauri/Cargo.toml")
     print("  src-tauri/Cargo.lock")
     print("  src-tauri/tauri.conf.json")
+    print(f"Finalized CHANGELOG.md: [{new_version}] section created")
     print(f"Tag should be: v{new_version}")
     return 0
 

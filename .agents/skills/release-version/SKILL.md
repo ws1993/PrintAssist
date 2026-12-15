@@ -15,9 +15,10 @@ When the user asks to update/release a version (e.g. 「更新版本到 1.0.0」
 ## Goal
 
 1. Sync version fields to the requested semver.
-2. Commit version-only changes.
-3. Create annotated tag `vX.Y.Z`.
-4. Push branch + tag so `.github/workflows/release.yml` runs.
+2. Finalize CHANGELOG.md: rename `## [未发布]` to `## [X.Y.Z] - YYYY-MM-DD` and open a new unreleased section.
+3. Commit version-only changes.
+4. Create annotated tag `vX.Y.Z`.
+5. Push branch + tag so `.github/workflows/release.yml` runs.
 
 ## Version source of truth
 
@@ -35,13 +36,15 @@ Tag must be `v` + exact package version, e.g. version `1.0.0` → tag `v1.0.0`.
 | `src-tauri/Cargo.lock` | `name = "print-assist"` package `version` |
 | `src-tauri/tauri.conf.json` | top-level `"version"` |
 
+`bump_version.py` also finalizes `CHANGELOG.md` into a `## [X.Y.Z] - YYYY-MM-DD` section and opens a new `## [未发布]` section. The Release workflow extracts the matching section into the GitHub Release body.
+
 Prefer the helper script (Python 3):
 
 ```bash
 python .agents/skills/release-version/scripts/bump_version.py 1.0.0
 ```
 
-If the script fails, edit the five files manually with the same rules.
+If the script fails because CHANGELOG.md is missing or its unreleased section is empty, fix CHANGELOG.md first. For any other failure, edit the five files manually with the same rules and finalize CHANGELOG.md the same way.
 
 ## Preconditions (stop if unmet)
 
@@ -50,6 +53,7 @@ If the script fails, edit the five files manually with the same rules.
 3. Strip a leading `v` from user input (`v1.0.0` → `1.0.0`).
 4. Tag `vX.Y.Z` must not already exist locally or on `origin` (`git rev-parse vX.Y.Z`, `git ls-remote --tags origin vX.Y.Z`).
 5. Confirm current versions in the five files are consistent before bumping; if inconsistent, fix them to the new version anyway and note it in the summary.
+6. `CHANGELOG.md` has a non-empty `## [未发布]` section for this release. If it is empty, fill it with the user-visible changes (or ask the user) before bumping.
 
 If the user did not specify a version, ask for it. Do not invent a bump.
 
@@ -61,7 +65,8 @@ Copy and track:
 Release Progress:
 - [ ] Parse target version
 - [ ] Preflight git/tag checks
-- [ ] Bump version files
+- [ ] Verify CHANGELOG.md has a non-empty [未发布] section
+- [ ] Bump version files and finalize CHANGELOG.md
 - [ ] Verify all five files show new version
 - [ ] Commit version bump
 - [ ] Create annotated tag vX.Y.Z
@@ -98,12 +103,14 @@ python -c "import json; from pathlib import Path; print(json.loads(Path('package
 # Cargo.toml [package] version and Cargo.lock print-assist block must match X.Y.Z
 ```
 
+`bump_version.py` also finalizes `CHANGELOG.md`: it renames the `## [未发布]` section to `## [X.Y.Z] - <date>` and adds a fresh empty `## [未发布]` section. The Release workflow builds the GitHub Release body from the `## [X.Y.Z]` section, so the unreleased section must list this release's user-visible changes. If it is missing or empty, the script stops before changing any file.
+
 ### 4. Commit
 
-Stage **only** version files:
+Stage the version files and the finalized `CHANGELOG.md`:
 
 ```bash
-git add package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json
+git add package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json CHANGELOG.md
 ```
 
 Commit message (conventional style):
@@ -156,6 +163,7 @@ Always include:
 - Create lightweight tags
 - Push only the branch without the tag (Release will not run)
 - Bump version without commit/tag when user asked for a full release (unless they say「只改版本号不提交」)
+- Release with a missing or empty CHANGELOG unreleased section
 - Rewrite history or force-push tags
 
 ## Partial modes
