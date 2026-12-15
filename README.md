@@ -69,7 +69,7 @@
 
 ## 快速上手
 
-1. 前往 [GitHub Releases](https://github.com/ws1993/PrintAssist/releases) 下载最新的 Windows NSIS 安装包并完成安装（自动注册资源管理器经典右键菜单与“发送到”快捷方式）。
+1. 前往 [GitHub Releases](https://github.com/ws1993/PrintAssist/releases) 下载最新的 Windows NSIS 安装包并完成安装（自动注册资源管理器经典右键菜单与“发送到”快捷方式；升级安装时默认直接覆盖安装，不先卸载旧版本）。
 2. 通过拖放、界面按钮或右键菜单将待打印文件追加至队列，在左侧确认目标打印机与默认参数。
 3. 如需针对单个文件调整页码或预览内容，点击行内设置或 `👁` 预览，确认后点击**开始打印**。
 
