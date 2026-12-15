@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { GlobalSettingsPanel } from './GlobalSettingsPanel';
 import { createDefaultGlobalSettings, type PrintSettings } from '../../domain/printSettings';
 import type { SystemPrinter } from '../../shared/contracts/printer';
@@ -27,13 +27,16 @@ afterEach(cleanup);
 function renderPanel(
   settings = createDefaultGlobalSettings(autoPrinter.name),
   onChange: (next: PrintSettings) => void = () => { },
+  loadingPrinters = false,
+  onRefreshPrinters: () => void = () => { },
 ) {
   render(
     createElement(GlobalSettingsPanel, {
       printers: [autoPrinter],
       settings,
       effectiveSettings: settings,
-      loadingPrinters: false,
+      loadingPrinters,
+      onRefreshPrinters,
       onChange,
       paperSourceLabels: {},
       onPaperSourceLabelChange: () => { },
@@ -127,5 +130,50 @@ describe('页面缩放公共设置', () => {
     expect(onChange).toHaveBeenLastCalledWith(
       expect.objectContaining({ pageScaleMode: 'shrink' }),
     );
+  });
+});
+
+describe('打印设备刷新按钮', () => {
+  it('刷新按钮位于 02 / 打印设备 标题旁，点击后触发刷新并播放单次旋转交互', () => {
+    vi.useFakeTimers();
+    try {
+      const onRefreshPrinters = vi.fn();
+      renderPanel(
+        createDefaultGlobalSettings(autoPrinter.name),
+        () => { },
+        false,
+        onRefreshPrinters,
+      );
+
+      const refreshButton = screen.getByRole('button', { name: '刷新设备' });
+      expect(refreshButton.title).toBe('刷新设备');
+      expect(refreshButton.closest('.section-header')?.textContent).toContain('02 / 打印设备');
+      expect(refreshButton.closest('.printer-widget')).toBeNull();
+      expect(refreshButton.querySelector('svg')?.classList.contains('spin-once')).toBe(false);
+
+      fireEvent.click(refreshButton);
+      expect(onRefreshPrinters).toHaveBeenCalledTimes(1);
+      expect(refreshButton.querySelector('svg')?.classList.contains('spin-once')).toBe(true);
+
+      act(() => {
+        vi.advanceTimersByTime(550);
+      });
+      expect(refreshButton.querySelector('svg')?.classList.contains('spin-once')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('刷新加载中按钮禁用且图标持续旋转', () => {
+    renderPanel(
+      createDefaultGlobalSettings(autoPrinter.name),
+      () => { },
+      true,
+      () => { },
+    );
+
+    const refreshButton = screen.getByRole('button', { name: '刷新设备' }) as HTMLButtonElement;
+    expect(refreshButton.disabled).toBe(true);
+    expect(refreshButton.querySelector('svg')?.classList.contains('spin')).toBe(true);
   });
 });

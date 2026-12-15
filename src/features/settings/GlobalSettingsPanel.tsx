@@ -6,10 +6,11 @@ import {
   HardDrive,
   Palette,
   Printer,
+  RefreshCw,
   Sliders,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { PaperSourceLabelMap } from '../../domain/paperSourceLabels';
 import { MAX_PAPER_SOURCE_LABEL_LENGTH } from '../../domain/paperSourceLabels';
 import type { SystemPrinter } from '../../shared/contracts/printer';
@@ -37,6 +38,7 @@ interface GlobalSettingsPanelProps {
   /** 按当前打印机能力裁剪后的结果，仅用于展示。 */
   effectiveSettings: PrintSettings;
   loadingPrinters: boolean;
+  onRefreshPrinters: () => void;
   onChange: (nextSettings: PrintSettings) => void;
   /** 用户自填的纸盒纸型标注，按打印机隔离。 */
   paperSourceLabels: PaperSourceLabelMap;
@@ -55,6 +57,7 @@ export function GlobalSettingsPanel({
   settings,
   effectiveSettings,
   loadingPrinters,
+  onRefreshPrinters,
   onChange,
   paperSourceLabels,
   onPaperSourceLabelChange,
@@ -94,6 +97,28 @@ export function GlobalSettingsPanel({
 
   const [printerSelectOpen, setPrinterSelectOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [clickSpinning, setClickSpinning] = useState(false);
+  const [refreshSpinCount, setRefreshSpinCount] = useState(0);
+
+  useEffect(() => {
+    if (loadingPrinters) {
+      setClickSpinning(false);
+    }
+  }, [loadingPrinters]);
+
+  useEffect(() => {
+    if (!clickSpinning) return;
+    const timer = window.setTimeout(() => {
+      setClickSpinning(false);
+    }, 550);
+    return () => window.clearTimeout(timer);
+  }, [clickSpinning, refreshSpinCount]);
+
+  const handleRefreshClick = () => {
+    setClickSpinning(true);
+    setRefreshSpinCount((count) => count + 1);
+    onRefreshPrinters();
+  };
 
   const advancedSummaryParts: string[] = [];
   if (effectiveSettings.paperSource !== null) {
@@ -143,9 +168,26 @@ export function GlobalSettingsPanel({
       {/* 02 / 打印设备 */}
       <div className="rail-section">
         <div className="section-header">
-          <span className="section-title">
-            <HardDrive size={14} /> 02 / 打印设备
-          </span>
+          <div className="section-title-group">
+            <span className="section-title">
+              <HardDrive size={14} /> 02 / 打印设备
+            </span>
+            <button
+              type="button"
+              className="printer-refresh-btn"
+              onClick={handleRefreshClick}
+              onAnimationEnd={() => setClickSpinning(false)}
+              disabled={loadingPrinters}
+              title={loadingPrinters ? '正在刷新设备…' : '刷新设备'}
+              aria-label="刷新设备"
+            >
+              <RefreshCw
+                key={loadingPrinters ? 'loading' : `idle-${refreshSpinCount}`}
+                size={13}
+                className={loadingPrinters ? 'spin' : clickSpinning ? 'spin-once' : undefined}
+              />
+            </button>
+          </div>
           <span
             className="section-link"
             onClick={() => setPrinterSelectOpen((prev) => !prev)}
