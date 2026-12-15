@@ -17,9 +17,7 @@ use windows::Win32::Graphics::Printing::ClosePrinter;
 use crate::documents::PageScaleMode;
 
 use super::decode::DecodedImage;
-use super::geometry::{
-    compute_page_destination_rect, handout_cell_rect, PrinterPageMetrics,
-};
+use super::geometry::{compute_page_destination_rect, handout_cell_rect, PrinterPageMetrics};
 
 /// Query the printer's logical DPI used for device coordinates.
 ///

@@ -19,6 +19,7 @@ import { FileSettingsDrawer } from './features/settings/FileSettingsDrawer';
 import { ProxySettingsPanel } from './features/settings/ProxySettingsPanel';
 import { QuickPreviewModal } from './features/settings/QuickPreviewModal';
 import { UpdateModal } from './features/update/UpdateModal';
+import { AboutModal } from './features/about/AboutModal';
 
 export function App() {
   return (
@@ -56,6 +57,7 @@ function PrintAssistWorkbench() {
   const [settingsItemId, setSettingsItemId] = useState<string | null>(null);
   const [previewItemId, setPreviewItemId] = useState<string | null>(null);
   const [proxyModalOpen, setProxyModalOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
 
   const persisted = usePersistedSettings(queueState.sortRule);
 
@@ -128,6 +130,7 @@ function PrintAssistWorkbench() {
           onShortcutsHelp={handleShortcutsHelp}
           onOpenProxyModal={() => setProxyModalOpen(true)}
           onCheckUpdate={() => void appUpdate.handleCheckUpdate()}
+          onOpenAbout={() => setAboutOpen(true)}
         />
 
         <div className="app-body">
@@ -285,6 +288,13 @@ function PrintAssistWorkbench() {
         updateInfo={appUpdate.pendingUpdateInfo}
         proxyConfig={getProxyConfig(persisted.proxySettings)}
         onClose={appUpdate.closeUpdateModal}
+      />
+
+      <AboutModal
+        open={aboutOpen}
+        onClose={() => setAboutOpen(false)}
+        onCheckUpdate={() => void appUpdate.handleCheckUpdate()}
+        selectedPrinterName={printerState.selectedPrinter?.name}
       />
     </>
   );

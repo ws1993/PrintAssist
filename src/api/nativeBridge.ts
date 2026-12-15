@@ -277,6 +277,15 @@ export async function openReleasePage(): Promise<void> {
   await invokeCommand('open_release_page');
 }
 
+/** 在系统默认浏览器打开「关于」页等外部链接（Rust 侧按域名白名单校验）。 */
+export async function openExternalUrl(url: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    window.open(url, '_blank', 'noopener');
+    return;
+  }
+  await invokeCommand<void>('open_external_url', { url });
+}
+
 export function subscribeUpdateDownloadProgress(
   onProgress: (progress: UpdateDownloadProgress) => void,
 ): () => void {

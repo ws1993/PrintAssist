@@ -1,4 +1,4 @@
-import { Keyboard, Settings, Sparkles } from 'lucide-react';
+import { Info, Keyboard, Settings, Sparkles } from 'lucide-react';
 import { AppLogo } from './AppLogo';
 import type { SystemPrinter } from '../shared/contracts/printer';
 
@@ -13,6 +13,7 @@ export interface AppHeaderProps {
   onShortcutsHelp: () => void;
   onOpenProxyModal: () => void;
   onCheckUpdate: () => void;
+  onOpenAbout: () => void;
 }
 
 export function AppHeader({
@@ -26,6 +27,7 @@ export function AppHeader({
   onShortcutsHelp,
   onOpenProxyModal,
   onCheckUpdate,
+  onOpenAbout,
 }: AppHeaderProps) {
   const headerPulseClass = isPrinting
     ? isPaused
@@ -75,6 +77,9 @@ export function AppHeader({
         </button>
         <button type="button" className="btn-ghost-dark" onClick={onCheckUpdate}>
           <Sparkles size={14} /> 检查更新
+        </button>
+        <button type="button" className="btn-ghost-dark" onClick={onOpenAbout}>
+          <Info size={14} /> 关于
         </button>
       </div>
     </header>

@@ -20,6 +20,15 @@ const GITHUB_LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/ws1993/PrintAssist/releases/latest";
 const GITHUB_RELEASES_PAGE: &str = "https://github.com/ws1993/PrintAssist/releases/latest";
 
+/// 「关于」页允许在系统浏览器打开的外部链接前缀。
+///
+/// 前端传入的 URL 必须逐个命中前缀，且前缀之后只能是结尾、`/`、`?` 或 `#`；
+/// 不要放宽成任意 URL，否则 `open::that` 会变成可打开任意本地路径或协议的入口。
+const ALLOWED_EXTERNAL_URL_PREFIXES: &[&str] = &[
+    "https://github.com/ws1993/PrintAssist",
+    "https://polyformproject.org/licenses/noncommercial/1.0.0/",
+];
+
 /// 本次会话内被用户明确授权访问的文件路径集合。
 ///
 /// 所有进入队列的路径都必须先经 [`authorize_paths`] 登记：用户手动选择、
@@ -674,6 +683,29 @@ pub async fn open_release_page() -> Result<(), String> {
     open::that(GITHUB_RELEASES_PAGE).map_err(|error| format!("打开下载页失败：{error}"))
 }
 
+/// 在系统默认浏览器打开「关于」页中的外部链接，仅放行白名单前缀。
+#[tauri::command]
+pub async fn open_external_url(url: String) -> Result<(), String> {
+    if !is_allowed_external_url(&url) {
+        return Err("该链接不在允许打开的白名单内".to_string());
+    }
+    open::that(&url).map_err(|error| format!("打开链接失败：{error}"))
+}
+
+fn is_allowed_external_url(url: &str) -> bool {
+    if url.is_empty() || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    ALLOWED_EXTERNAL_URL_PREFIXES.iter().any(|prefix| {
+        url.strip_prefix(prefix).is_some_and(|rest| {
+            rest.is_empty()
+                || rest.starts_with('/')
+                || rest.starts_with('?')
+                || rest.starts_with('#')
+        })
+    })
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct DocumentProbeResult {
     pub page_count: Option<u32>,
@@ -900,5 +932,43 @@ mod tests {
         assert_eq!(estimate_text_file_pages(&multi_page).unwrap(), 3);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 只放行「关于」页固定的几个外部链接前缀，防止变成任意 URL 打开入口。
+    #[test]
+    fn external_url_allowlist_accepts_about_links_only() {
+        assert!(is_allowed_external_url(
+            "https://github.com/ws1993/PrintAssist"
+        ));
+        assert!(is_allowed_external_url(
+            "https://github.com/ws1993/PrintAssist/issues"
+        ));
+        assert!(is_allowed_external_url(
+            "https://github.com/ws1993/PrintAssist/issues/new/choose"
+        ));
+        assert!(is_allowed_external_url(
+            "https://github.com/ws1993/PrintAssist/blob/main/THIRD-PARTY-NOTICES.md"
+        ));
+        assert!(is_allowed_external_url(
+            "https://polyformproject.org/licenses/noncommercial/1.0.0/"
+        ));
+        // 友链已从「关于」页移除，对应前缀不再放行
+        assert!(!is_allowed_external_url("https://linux.do/"));
+
+        // 相似前缀但与仓库无关
+        assert!(!is_allowed_external_url(
+            "https://github.com/ws1993/PrintAssistEvil/x"
+        ));
+        // 其它站点与本地协议
+        assert!(!is_allowed_external_url("https://example.com/"));
+        assert!(!is_allowed_external_url(
+            "file:///C:/Windows/System32/calc.exe"
+        ));
+        assert!(!is_allowed_external_url("javascript:alert(1)"));
+        // 夹带空白字符的 URL 一律拒绝
+        assert!(!is_allowed_external_url(
+            "https://github.com/ws1993/PrintAssist /evil"
+        ));
+        assert!(!is_allowed_external_url(""));
     }
 }

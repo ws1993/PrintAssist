@@ -65,6 +65,7 @@ pub fn run() {
             commands::check_for_app_update,
             commands::download_and_install_update,
             commands::open_release_page,
+            commands::open_external_url,
             commands::validate_supported_path,
             commands::probe_document_info,
             commands::probe_file_times,

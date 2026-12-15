@@ -197,13 +197,8 @@ fn a4_metrics_with_margins() -> PrinterPageMetrics {
 fn actual_mode_maps_a4_pdf_1to1_onto_a4_paper_with_hardware_margins() {
     let metrics = a4_metrics_with_margins();
     let a4_inches = (210.0 / 25.4, 297.0 / 25.4);
-    let rect = compute_page_destination_rect(
-        metrics,
-        2480,
-        3508,
-        Some(a4_inches),
-        PageScaleMode::Actual,
-    );
+    let rect =
+        compute_page_destination_rect(metrics, 2480, 3508, Some(a4_inches), PageScaleMode::Actual);
     assert_eq!(rect.left, -60);
     assert_eq!(rect.top, -60);
     assert_eq!(rect.right - rect.left, 2480);
@@ -223,13 +218,8 @@ fn actual_mode_fills_virtual_printer_with_zero_offset() {
         dpi_y: 300,
     };
     let a4_inches = (210.0 / 25.4, 297.0 / 25.4);
-    let rect = compute_page_destination_rect(
-        metrics,
-        2480,
-        3508,
-        Some(a4_inches),
-        PageScaleMode::Actual,
-    );
+    let rect =
+        compute_page_destination_rect(metrics, 2480, 3508, Some(a4_inches), PageScaleMode::Actual);
     assert_eq!(rect.left, 0);
     assert_eq!(rect.top, 0);
     assert_eq!(rect.right, 2480);
@@ -260,13 +250,8 @@ fn shrink_mode_keeps_actual_size_for_a4_within_tolerance() {
 fn shrink_mode_scales_down_a3_pdf_into_a4_printable_area() {
     let metrics = a4_metrics_with_margins();
     let a3_inches = (297.0 / 25.4, 420.0 / 25.4);
-    let rect = compute_page_destination_rect(
-        metrics,
-        3508,
-        4961,
-        Some(a3_inches),
-        PageScaleMode::Shrink,
-    );
+    let rect =
+        compute_page_destination_rect(metrics, 3508, 4961, Some(a3_inches), PageScaleMode::Shrink);
     assert!(rect.left >= 0 && rect.top >= 0);
     assert!(rect.right <= metrics.printable_width as i32);
     assert!(rect.bottom <= metrics.printable_height as i32);

@@ -64,7 +64,10 @@ fn verify_paper_source(devmode_bytes: &[u8], paper_source: Option<u16>) -> Resul
     Ok(())
 }
 
-pub(super) fn query_devmode(printer_handle: HANDLE, printer_wide: &[u16]) -> Result<Vec<u8>, String> {
+pub(super) fn query_devmode(
+    printer_handle: HANDLE,
+    printer_wide: &[u16],
+) -> Result<Vec<u8>, String> {
     let needed = unsafe {
         DocumentPropertiesW(
             HWND::default(),
