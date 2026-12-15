@@ -27,6 +27,8 @@ jobs:
         run: npm ci
       - name: Lint frontend
         run: npm run lint
+      - name: Check UI rules
+        run: npm run ui:check
       - name: Test frontend
         run: npm test
       - name: Build frontend
