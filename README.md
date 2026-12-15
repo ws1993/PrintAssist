@@ -195,7 +195,7 @@
 
 ## 开发构建
 
-项目采用 **Rsbuild + React + Ant Design** 前端与 **Tauri 2** 原生壳（Win32 / WinRT）。生产 UI 设计规范见 [`docs/design-system.md`](./docs/design-system.md) 与 `prototypes/`。
+项目采用 **Rsbuild + React + Ant Design** 前端与 **Tauri 2** 原生壳（Win32 / WinRT）。生产 UI 设计规范见 [`docs/design-system.md`](./docs/design-system.md) 与 `prototypes/`；通用桌面端工具类 UI 规则见 [`docs/desktop-tool-ui-rules.md`](./docs/desktop-tool-ui-rules.md)；新增或修改界面功能须遵守 [`AGENTS.md`](./AGENTS.md) 中的 UI 强制流程。
 
 ### 环境与命令
 
@@ -215,6 +215,7 @@ npm run tauri:dev
 
 # 代码检查、测试与打包
 npm run lint
+npm run ui:check               # UI 规则机检（已并入 npm run lint）
 npm test
 npm run build
 cargo test --manifest-path src-tauri/Cargo.toml
