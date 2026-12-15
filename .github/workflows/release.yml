@@ -26,9 +26,11 @@ jobs:
         run: npm run build
       - name: Build Windows installer
         run: npm run tauri:build
+      - name: Extract release notes from CHANGELOG
+        run: node scripts/release-notes.mjs "${{ github.ref_name }}" -o release-notes.md
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
             src-tauri/target/release/bundle/nsis/*.exe
-          generate_release_notes: true
+          body_path: release-notes.md

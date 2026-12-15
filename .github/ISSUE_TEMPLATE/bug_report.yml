@@ -1,0 +1,63 @@
+name: 缺陷报告
+description: 报告安装、打印、预览或更新中遇到的问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。提交前请先搜索已有 Issue，确认是否有人遇到同样的问题。
+        应用内的「关于 → 复制诊断信息」可以一键生成版本与运行环境，请粘贴到下方对应字段。
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 问题描述
+      description: 实际发生了什么，与预期有什么不同。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 拖入 ... 文件
+        2. 设置 ... 参数
+        3. 点击 ... 后出现 ...
+    validations:
+      required: true
+  - type: input
+    id: file-type
+    attributes:
+      label: 涉及的文件类型
+      placeholder: PDF / Word / Excel / PPT / 图片 / 文本
+    validations:
+      required: false
+  - type: input
+    id: printer
+    attributes:
+      label: 打印机型号与驱动
+      placeholder: 例如 HP LaserJet M1005（厂商驱动 / 系统自带驱动）
+    validations:
+      required: false
+  - type: input
+    id: office
+    attributes:
+      label: Office 版本
+      placeholder: 例如 Microsoft 365 / Office 2021（仅 Office 文档相关问题时填写）
+    validations:
+      required: false
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 诊断信息
+      description: 从应用「关于 → 复制诊断信息」粘贴到这里，或手动填写应用版本、Windows 版本与 WebView2 版本。
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 截图或日志
+      description: 可拖入截图；与更新相关的问题可附上失败提示原文。
+    validations:
+      required: false

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 功能建议与使用疑问
+    url: https://github.com/ws1993/PrintAssist/issues
+    about: 也欢迎直接提交 Issue；提交前请先查看是否已有同类讨论。
+  - name: 查看更新日志
+    url: https://github.com/ws1993/PrintAssist/blob/main/CHANGELOG.md
+    about: 更新前先确认问题是否已在新版本修复。
