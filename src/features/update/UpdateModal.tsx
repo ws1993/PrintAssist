@@ -1,4 +1,4 @@
-import { Button, Modal, Progress, Typography } from 'antd';
+import { App as AntdApp, Button, Modal, Progress, Typography } from 'antd';
 import {
   AlertCircle,
   ArrowDownToLine,
@@ -9,11 +9,13 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   downloadAndInstallUpdate,
+  openExternalUrl,
   openReleasePage,
   subscribeUpdateDownloadProgress,
   type ProxyConfigPayload,
   type UpdateDownloadProgress,
 } from '../../api/nativeBridge';
+import { ReleaseNotes } from './ReleaseNotes';
 
 const { Text } = Typography;
 
@@ -41,6 +43,7 @@ function formatFileSize(bytes: number): string {
 }
 
 export function UpdateModal({ open, updateInfo, proxyConfig, onClose }: UpdateModalProps) {
+  const { message } = AntdApp.useApp();
   const [downloadState, setDownloadState] = useState<DownloadState>('idle');
   const [progress, setProgress] = useState<UpdateDownloadProgress>({ percent: 0, downloaded: 0, total: 0 });
   const [errorMessage, setErrorMessage] = useState('');
@@ -60,7 +63,16 @@ export function UpdateModal({ open, updateInfo, proxyConfig, onClose }: UpdateMo
       setErrorMessage('');
     }
   }, [open]);
-
+  const handleOpenLink = useCallback(
+    async (url: string) => {
+      try {
+        await openExternalUrl(url);
+      } catch (error) {
+        message.error(error instanceof Error ? error.message : '打开链接失败');
+      }
+    },
+    [message],
+  );
   const handleDownload = useCallback(async () => {
     if (!updateInfo?.downloadUrl) {
       setErrorMessage('未找到下载链接');
@@ -141,7 +153,7 @@ export function UpdateModal({ open, updateInfo, proxyConfig, onClose }: UpdateMo
         {!hasError && !isDownloading && updateInfo?.body && updateInfo.body.trim() && (
           <div className="update-modal-notes" aria-label="版本更新说明">
             <div className="update-modal-notes-title">本次更新内容</div>
-            <div className="update-modal-notes-body">{updateInfo.body.trim()}</div>
+            <ReleaseNotes markdown={updateInfo.body.trim()} onOpenLink={(url) => void handleOpenLink(url)} />
           </div>
         )}
 

@@ -273,13 +273,65 @@
 }
 
 .update-modal-notes-body {
-  max-height: 140px;
+  max-height: 160px;
   overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   font-size: 12px;
   line-height: 1.6;
   color: var(--text-main);
-  white-space: pre-wrap;
   word-break: break-word;
+}
+
+.update-modal-notes-heading {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.update-modal-notes-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.update-modal-notes-list li {
+  white-space: pre-wrap;
+}
+
+.update-modal-notes-list li::marker {
+  color: var(--text-secondary);
+}
+
+.update-modal-notes-paragraph {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.update-modal-notes-code {
+  padding: 1px 4px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.update-modal-notes-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--primary);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.update-modal-notes-link:hover {
+  text-decoration: none;
 }
 
 .update-modal-progress {
