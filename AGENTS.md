@@ -10,6 +10,7 @@ PrintAssist 是面向 Windows 的批量文件打印控制桌面应用（Rsbuild 
 | `docs/desktop-tool-ui-rules.md` | 抽象出的通用桌面端工具类 UI 规则（跨项目、框架无关） |
 | `README.md`（文档维护约束） | README 是功能契约，功能与文档必须同源 |
 | `scripts/check-ui-rules.mjs` | UI 规则机检脚本（UI-001 ~ UI-008） |
+| `CHANGELOG.md` | 面向用户变更的更新日志，发布说明唯一真源（`scripts/changelog-policy.mjs` 校验） |
 
 ## UI 强制流程（新增功能或组件时逐条执行）
 
@@ -50,7 +51,19 @@ npm run ui:check   # 仅跑 UI 规则机检
 npm run lint       # tsc --noEmit + UI 规则机检
 npm test           # vitest（含 FloatingSelect、布局、队列等用例）
 npm run build      # 前端构建
+node scripts/changelog-policy.mjs check   # 更新日志策略自检（按工作区改动）
+node scripts/release-notes.mjs vX.Y.Z     # 提取版本发布说明
 ```
+
+## 更新日志强制流程（面向用户变更）
+
+`CHANGELOG.md` 是发布说明的唯一真源，应用内「检查更新」弹窗的「本次更新内容」与 GitHub Release 正文都取自对应版本段落。
+
+1. 面向用户的新增 / 修复 / 优化 / 调整，必须在同一次提交内更新 `CHANGELOG.md` 顶部 `## [未发布]` 段落的对应分类。条目要做取舍：只写主体更新，改个别文字、调颜色等细节不写，成批同类改动合并为一条总述（例如「UI 升级重构」）。
+2. 纯内部改动（重构 / 文档 / 运维 / 测试）用对应提交前缀，或在提交信息中加 `[skip changelog]`，免于校验。
+3. 本地校验：`.githooks/commit-msg` 在 `npm install`（`prepare`）后自动启用；未同步的提交会被阻断。CI 在 `Check changelog sync` 步骤执行同一校验。
+4. 发版：`release-version` 流程的 `bump_version.py` 会把 `[未发布]` 固化为 `## [x.y.z] - 日期` 并生成新的空 `[未发布]` 段落；`[未发布]` 为空时脚本拒绝发版。
+5. 发布 workflow 按 tag 用 `scripts/release-notes.mjs` 提取版本段落作为 Release 正文，找不到段落或段落为空即构建失败。
 
 ## 边界
 

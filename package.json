@@ -14,7 +14,10 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
-    "printer:probe": "cargo run --manifest-path src-tauri/Cargo.toml --bin printer_probe"
+    "printer:probe": "cargo run --manifest-path src-tauri/Cargo.toml --bin printer_probe",
+    "prepare": "node scripts/install-git-hooks.mjs",
+    "changelog:check": "node scripts/changelog-policy.mjs check",
+    "release:notes": "node scripts/release-notes.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "2.0.3",
