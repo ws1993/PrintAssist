@@ -93,6 +93,18 @@ export function GlobalSettingsPanel({
   );
 
   const [printerSelectOpen, setPrinterSelectOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+
+  const advancedSummaryParts: string[] = [];
+  if (effectiveSettings.paperSource !== null) {
+    advancedSummaryParts.push(
+      describePaperSource(selectedPrinter, effectiveSettings.paperSource, paperSourceLabels),
+    );
+  }
+  if (effectiveSettings.pageScaleMode !== 'fit') {
+    advancedSummaryParts.push(describePageScaleMode(effectiveSettings.pageScaleMode));
+  }
+  const advancedSummaryText = advancedSummaryParts.join(' · ');
 
   const selectedPrinterLabel = selectedPrinter
     ? `${selectedPrinter.name}${selectedPrinter.isDefault ? ' (默认)' : ''}`
@@ -279,11 +291,10 @@ export function GlobalSettingsPanel({
               </button>
               <button
                 type="button"
-                className={`seg-btn ${
-                  effectiveSettings.sidesMode === 'duplex' && effectiveSettings.flipMode === 'longEdge'
+                className={`seg-btn ${effectiveSettings.sidesMode === 'duplex' && effectiveSettings.flipMode === 'longEdge'
                     ? 'active'
                     : ''
-                }`}
+                  }`}
                 disabled={!availability.duplexEnabled}
                 onClick={() =>
                   onChange({
@@ -297,11 +308,10 @@ export function GlobalSettingsPanel({
               </button>
               <button
                 type="button"
-                className={`seg-btn ${
-                  effectiveSettings.sidesMode === 'duplex' && effectiveSettings.flipMode === 'shortEdge'
+                className={`seg-btn ${effectiveSettings.sidesMode === 'duplex' && effectiveSettings.flipMode === 'shortEdge'
                     ? 'active'
                     : ''
-                }`}
+                  }`}
                 disabled={!availability.duplexEnabled}
                 onClick={() =>
                   onChange({
@@ -317,93 +327,6 @@ export function GlobalSettingsPanel({
             {showDuplexHint && (
               <span className="field-hint">
                 当前打印机不支持硬件双面
-              </span>
-            )}
-          </div>
-
-          {/* 纸张来源（纸盒） */}
-          <div className="setting-item">
-            <div className="setting-label-row">
-              <span>纸张来源</span>
-              <span className="setting-sub-hint">
-                {describePaperSource(selectedPrinter, settings.paperSource, paperSourceLabels)}
-              </span>
-            </div>
-            {paperSourceChoices.length === 0 ? (
-              <span className="field-hint">
-                {paperSourceAvailability.reason ?? '当前打印机未上报纸盒'}
-              </span>
-            ) : (
-              <FloatingSelect
-                value={paperSourceSelectValue}
-                options={paperSourceSelectOptions}
-                onSelect={handleSelectPaperSource}
-                ariaLabel="纸张来源"
-                triggerClassName="printer-selector-btn"
-                triggerTitle="选择进纸盒"
-                triggerContent={
-                  <>
-                    <span className="printer-active-name">
-                      {describePaperSource(selectedPrinter, settings.paperSource, paperSourceLabels)}
-                    </span>
-                    <ChevronDown size={15} className="caret-icon" />
-                  </>
-                }
-              />
-            )}
-            {settings.paperSource !== null && paperSourceAvailability.enabled && (
-              <div className="paper-source-label-row">
-                <span className="setting-sub-hint">纸型标注</span>
-                <input
-                  type="text"
-                  className="paper-source-label-input"
-                  maxLength={MAX_PAPER_SOURCE_LABEL_LENGTH}
-                  placeholder="选填，如 A4 / A3"
-                  aria-label="进纸盒纸型标注"
-                  value={paperSourceLabels[String(settings.paperSource)] ?? ''}
-                  onChange={(event) =>
-                    onPaperSourceLabelChange(
-                      settings.paperSource as number,
-                      event.target.value,
-                    )
-                  }
-                />
-              </div>
-            )}
-          </div>
-
-          {/* 页面缩放 */}
-          <div className="setting-item">
-            <div className="setting-label-row">
-              <span>页面缩放</span>
-              <span className="setting-sub-hint">
-                {describePageScaleMode(settings.pageScaleMode)}
-              </span>
-            </div>
-            <div className="setting-segmented three-cols">
-              {(
-                [
-                  { value: 'fit', label: '适合页面', title: '自动缩放到可打印区域，防止裁切（默认）' },
-                  { value: 'actual', label: '实际大小', title: '按文档原尺寸 1:1 输出（仅 PDF / Office）' },
-                  { value: 'shrink', label: '仅缩小', title: '原尺寸优先，仅超幅页面等比缩小（仅 PDF / Office）' },
-                ] as const
-              ).map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  title={option.title}
-                  className={`seg-btn ${settings.pageScaleMode === option.value ? 'active' : ''}`}
-                  onClick={() =>
-                    onChange({ ...settings, pageScaleMode: option.value as PageScaleMode })
-                  }
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-            {settings.pageScaleMode !== 'fit' && (
-              <span className="field-hint">
-                对 PDF / Office 生效，图片默认按适合页面输出
               </span>
             )}
           </div>
@@ -441,6 +364,140 @@ export function GlobalSettingsPanel({
                 +
               </button>
             </div>
+          </div>
+
+          {/* 二级：更多设置（纸张来源、页面缩放） */}
+          <div className="setting-more-section">
+            <button
+              type="button"
+              className="setting-more-toggle"
+              aria-expanded={advancedOpen}
+              aria-controls="global-settings-advanced"
+              onClick={() => setAdvancedOpen((prev) => !prev)}
+            >
+              <span className="setting-more-label">更多设置</span>
+              <span className="setting-more-meta">
+                {!advancedOpen &&
+                  (advancedSummaryText ? (
+                    <span className="setting-more-summary" title={advancedSummaryText}>
+                      {advancedSummaryText}
+                    </span>
+                  ) : (
+                    <span className="setting-more-hint">纸盒 · 缩放</span>
+                  ))}
+                <ChevronDown
+                  size={14}
+                  className={`setting-more-caret ${advancedOpen ? 'is-open' : ''}`}
+                />
+              </span>
+            </button>
+
+            {advancedOpen && (
+              <div id="global-settings-advanced" className="setting-more-body">
+                {/* 纸张来源（纸盒） */}
+                <div className="setting-item">
+                  <div className="setting-label-row">
+                    <span>纸张来源</span>
+                    <span className="setting-sub-hint">
+                      {describePaperSource(selectedPrinter, settings.paperSource, paperSourceLabels)}
+                    </span>
+                  </div>
+                  {paperSourceChoices.length === 0 ? (
+                    <span className="field-hint">
+                      {paperSourceAvailability.reason ?? '当前打印机未上报纸盒'}
+                    </span>
+                  ) : (
+                    <FloatingSelect
+                      value={paperSourceSelectValue}
+                      options={paperSourceSelectOptions}
+                      onSelect={handleSelectPaperSource}
+                      ariaLabel="纸张来源"
+                      triggerClassName="printer-selector-btn"
+                      triggerTitle="选择进纸盒"
+                      triggerContent={
+                        <>
+                          <span className="printer-active-name">
+                            {describePaperSource(
+                              selectedPrinter,
+                              settings.paperSource,
+                              paperSourceLabels,
+                            )}
+                          </span>
+                          <ChevronDown size={15} className="caret-icon" />
+                        </>
+                      }
+                    />
+                  )}
+                  {settings.paperSource !== null && paperSourceAvailability.enabled && (
+                    <div className="paper-source-label-row">
+                      <span className="setting-sub-hint">纸型标注</span>
+                      <input
+                        type="text"
+                        className="paper-source-label-input"
+                        maxLength={MAX_PAPER_SOURCE_LABEL_LENGTH}
+                        placeholder="选填，如 A4 / A3"
+                        aria-label="进纸盒纸型标注"
+                        value={paperSourceLabels[String(settings.paperSource)] ?? ''}
+                        onChange={(event) =>
+                          onPaperSourceLabelChange(
+                            settings.paperSource as number,
+                            event.target.value,
+                          )
+                        }
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* 页面缩放 */}
+                <div className="setting-item">
+                  <div className="setting-label-row">
+                    <span>页面缩放</span>
+                    <span className="setting-sub-hint">
+                      {describePageScaleMode(settings.pageScaleMode)}
+                    </span>
+                  </div>
+                  <div className="setting-segmented three-cols">
+                    {(
+                      [
+                        {
+                          value: 'fit',
+                          label: '适合页面',
+                          title: '自动缩放到可打印区域，防止裁切（默认）',
+                        },
+                        {
+                          value: 'actual',
+                          label: '实际大小',
+                          title: '按文档原尺寸 1:1 输出（仅 PDF / Office）',
+                        },
+                        {
+                          value: 'shrink',
+                          label: '仅缩小',
+                          title: '原尺寸优先，仅超幅页面等比缩小（仅 PDF / Office）',
+                        },
+                      ] as const
+                    ).map((option) => (
+                      <button
+                        key={option.value}
+                        type="button"
+                        title={option.title}
+                        className={`seg-btn ${settings.pageScaleMode === option.value ? 'active' : ''}`}
+                        onClick={() =>
+                          onChange({ ...settings, pageScaleMode: option.value as PageScaleMode })
+                        }
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                  {settings.pageScaleMode !== 'fit' && (
+                    <span className="field-hint">
+                      对 PDF / Office 生效，图片默认按适合页面输出
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>

@@ -473,11 +473,11 @@ export function FileSettingsDrawer({
         title="单文件高级设置"
         open={open}
         onClose={handleDrawerClose}
-        width={860}
+        width={620}
         destroyOnHidden
         className="file-settings-drawer"
         extra={
-          <Space wrap>
+          <Space size={8}>
             <Button onClick={handleDrawerClose}>取消</Button>
             <Button
               icon={<Printer size={14} />}
@@ -495,7 +495,7 @@ export function FileSettingsDrawer({
         {item && (
           <div className="drawer-file-meta-card">
             <div className="drawer-file-header">
-              <FileText size={18} className="drawer-file-icon" />
+              <FileText size={16} className="drawer-file-icon" />
               <div className="drawer-file-info">
                 <Tooltip title={item.fileName} placement="bottomLeft">
                   <Typography.Text strong className="drawer-file-name">
@@ -506,18 +506,18 @@ export function FileSettingsDrawer({
                   {item.path}
                 </div>
               </div>
-            </div>
-            <div className="drawer-meta-badges">
-              <Tag color="blue">{item.kind.toUpperCase()}</Tag>
-              <Tag color="cyan">
-                {isPageCountKnown ? `共 ${actualPages} 页` : '页数自动探测/未指定'}
-              </Tag>
+              <div className="drawer-meta-badges">
+                <Tag color="blue">{item.kind.toUpperCase()}</Tag>
+                <Tag color="cyan">
+                  {isPageCountKnown ? `共 ${actualPages} 页` : '页数待探测'}
+                </Tag>
+              </div>
             </div>
           </div>
         )}
 
         <Typography.Paragraph type="secondary" className="drawer-help-text">
-          直接点选下方任意参数即可自动开启单文件独立覆盖；关闭右上角开关可随时恢复继承公共默认设置。
+          点选下方参数会自动开启单文件覆盖，关闭开关可随时恢复继承公共默认设置。
         </Typography.Paragraph>
 
         {isExcel && (
@@ -631,12 +631,12 @@ export function FileSettingsDrawer({
               <Typography.Text strong>页码范围选择</Typography.Text>
             </div>
             <Switch
+              size="small"
               checked={useCustomPages}
               onChange={handleCustomPagesToggle}
               disabled={!pageRangeSupported}
             />
           </div>
-
 
           {!pageRangeSupported && (
             <Alert
@@ -669,24 +669,9 @@ export function FileSettingsDrawer({
             </div>
           </div>
 
-          <Space size={6} wrap className="page-selection-actions">
-            <Button size="small" onClick={() => handleQuickModeChange('all')}>
-              全选页面
-            </Button>
-            <Button size="small" disabled={!pageRangeSupported} onClick={() => updateSelection([])}>
-              清空
-            </Button>
-            <Button
-              size="small"
-              disabled={!isPageCountKnown || hasInvalidExpression || !pageRangeSupported}
-              onClick={handleInvertSelection}
-            >
-              反选
-            </Button>
-          </Space>
-
           <div className="page-range-input-wrap">
             <Input
+              size="small"
               disabled={!pageRangeSupported}
               value={pageExpression}
               placeholder={isPageCountKnown ? `例如 1, 3, 5-${actualPages}` : '例如 1, 3, 5-8'}
@@ -696,9 +681,19 @@ export function FileSettingsDrawer({
                 setRangeQuickMode('custom');
               }}
             />
+            <Button
+              size="small"
+              disabled={!isPageCountKnown || hasInvalidExpression || !pageRangeSupported}
+              onClick={handleInvertSelection}
+            >
+              反选
+            </Button>
+            <Button size="small" disabled={!pageRangeSupported} onClick={() => updateSelection([])}>
+              清空
+            </Button>
             {isPageCountKnown && (
               <div className="range-summary-text">
-                已选 {selectedPagesList.length} / 共 {actualPages} 页
+                已选 {selectedPagesList.length}/{actualPages} 页
               </div>
             )}
           </div>
@@ -716,9 +711,9 @@ export function FileSettingsDrawer({
 
           {previewable ? (
             preparedPreview ? (
-              <div className="visual-page-grid-container">
+              <div className="visual-page-grid-container is-thumbnail-mode">
                 <div className="grid-label">
-                  真实页面预览 · 物理页码 · 点击卡片勾选，独立按钮放大
+                  真实页面预览 · 点击卡片勾选，右下角按钮放大
                 </div>
                 <PageThumbnailGrid
                   pdfPath={preparedPreview.pdfPath}
@@ -772,36 +767,42 @@ export function FileSettingsDrawer({
               </div>
             )
           ) : isPageCountKnown ? (
-            <div className="visual-page-grid-container">
-              <div className="grid-label">
-                实际页数 ({actualPages} 页) · 点击方块直观勾选/取消：
+            actualPages > 1 ? (
+              <div className="visual-page-grid-container">
+                <div className="grid-label">
+                  实际页数 ({actualPages} 页) · 点击页码勾选/取消
+                </div>
+                <div className="visual-page-grid">
+                  {Array.from({ length: Math.min(actualPages, 60) }, (_, index) => index + 1).map((page) => {
+                    const isSelected = selectedPageSet.has(page);
+                    return (
+                      <div
+                        key={page}
+                        className={`page-grid-block ${isSelected ? 'selected' : ''}`}
+                        onClick={() => handleTogglePage(page)}
+                        title={`点击切换第 ${page} 页`}
+                      >
+                        {isSelected && <CheckCheck size={11} className="check-icon" />}
+                        <span className="page-num">{page}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="legacy-page-range-hint">
+                  {previewUnsupportedReason(item?.kind) ?? '该文件类型不支持页面预览。'}
+                  {' '}仍可用上方页码表达式或在此按页数勾选打印范围。
+                </div>
+                {actualPages > 60 && (
+                  <div className="legacy-page-grid-hint">
+                    页面较多，前 60 页已展示在网格中，超出部分可通过上方输入框指定。
+                  </div>
+                )}
               </div>
-              <div className="visual-page-grid">
-                {Array.from({ length: Math.min(actualPages, 60) }, (_, index) => index + 1).map((page) => {
-                  const isSelected = selectedPageSet.has(page);
-                  return (
-                    <div
-                      key={page}
-                      className={`page-grid-block ${isSelected ? 'selected' : ''}`}
-                      onClick={() => handleTogglePage(page)}
-                      title={`点击切换第 ${page} 页`}
-                    >
-                      {isSelected && <CheckCheck size={11} className="check-icon" />}
-                      <span className="page-num">{page}</span>
-                    </div>
-                  );
-                })}
-              </div>
+            ) : (
               <div className="legacy-page-range-hint">
                 {previewUnsupportedReason(item?.kind) ?? '该文件类型不支持页面预览。'}
-                {' '}仍可用上方页码表达式或在此按页数勾选打印范围。
               </div>
-              {actualPages > 60 && (
-                <div className="legacy-page-grid-hint">
-                  页面较多，前 60 页已展示在网格中，超出部分可通过上方输入框指定。
-                </div>
-              )}
-            </div>
+            )
           ) : (
             <div className="legacy-page-range-hint">
               提示：当前文件类型未直接探测到物理总页数，您可在上方输入框直接填写需打印的页码区间（如 <code>1-5</code> 或 <code>1,3,5</code>）。
@@ -809,261 +810,269 @@ export function FileSettingsDrawer({
           )}
         </div>
 
-        <div className={`drawer-section-box ${useCustomColor ? 'is-overridden' : 'is-inherited'}`}>
-          <div className="drawer-field-head">
-            <div className="field-title-group">
-              <Palette size={15} />
-              <Typography.Text strong>色彩模式</Typography.Text>
-              <span className={`drawer-override-pill ${useCustomColor ? 'active' : ''}`}>
-                {useCustomColor ? '独立覆盖' : '继承公共默认'}
-              </span>
-            </div>
-            <Switch
-              checked={useCustomColor}
-              onChange={(checked) => {
-                setUseCustomColor(checked);
-                if (!checked) setColorMode(globalSettings.colorMode);
-              }}
-            />
+        <div className="drawer-params-card">
+          <div className="drawer-params-header">
+            <Typography.Text strong>打印参数覆盖</Typography.Text>
+            <span className="drawer-params-subtitle">未开启开关的参数继续继承公共默认</span>
           </div>
-          <div className="setting-segmented">
-            <button
-              type="button"
-              className={`seg-btn ${colorMode === 'monochrome' ? 'active' : ''}`}
-              onClick={() => {
-                setUseCustomColor(true);
-                setColorMode('monochrome');
-              }}
-            >
-              <CircleDot size={12} />
-              <span>黑白</span>
-            </button>
-            <button
-              type="button"
-              disabled={!colorEnabled}
-              className={`seg-btn ${colorMode === 'color' ? 'active' : ''}`}
-              onClick={() => {
-                setUseCustomColor(true);
-                setColorMode('color');
-              }}
-            >
-              <Palette size={12} />
-              <span>彩色 {!colorEnabled ? '(设备不支持)' : ''}</span>
-            </button>
-          </div>
-        </div>
 
-        <div className={`drawer-section-box ${useCustomSides ? 'is-overridden' : 'is-inherited'}`}>
-          <div className="drawer-field-head">
-            <div className="field-title-group">
-              <BookOpen size={15} />
-              <Typography.Text strong>单双面与装订</Typography.Text>
-              <span className={`drawer-override-pill ${useCustomSides ? 'active' : ''}`}>
-                {useCustomSides ? '独立覆盖' : '继承公共默认'}
-              </span>
-            </div>
-            <Switch
-              checked={useCustomSides}
-              disabled={!duplexAvailability.enabled}
-              onChange={(checked) => {
-                setUseCustomSides(checked);
-                if (!checked) {
-                  setSidesMode(duplexAvailability.enabled ? globalSettings.sidesMode : 'simplex');
-                  setFlipMode(globalSettings.flipMode);
-                }
-              }}
-            />
-          </div>
-          <div className="setting-segmented three-cols">
-            <button
-              type="button"
-              className={`seg-btn ${sidesMode === 'simplex' ? 'active' : ''}`}
-              onClick={() => {
-                if (duplexAvailability.enabled) setUseCustomSides(true);
-                setSidesMode('simplex');
-              }}
-            >
-              单面打印
-            </button>
-            <button
-              type="button"
-              disabled={!duplexAvailability.enabled}
-              className={`seg-btn ${sidesMode === 'duplex' && flipMode === 'longEdge' ? 'active' : ''}`}
-              onClick={() => {
-                setUseCustomSides(true);
-                setSidesMode('duplex');
-                setFlipMode('longEdge');
-              }}
-            >
-              双面长边
-            </button>
-            <button
-              type="button"
-              disabled={!duplexAvailability.enabled}
-              className={`seg-btn ${sidesMode === 'duplex' && flipMode === 'shortEdge' ? 'active' : ''}`}
-              onClick={() => {
-                setUseCustomSides(true);
-                setSidesMode('duplex');
-                setFlipMode('shortEdge');
-              }}
-            >
-              双面短边
-            </button>
-          </div>
-          {!duplexAvailability.enabled && (
-            <Typography.Text type="secondary" className="drawer-note-text">
-              {duplexAvailability.reason ?? '当前不可使用双面'}；界面与纸张统计均按单面计算。
-            </Typography.Text>
-          )}
-        </div>
-
-        <div className={`drawer-section-box ${useCustomPaperSource ? 'is-overridden' : 'is-inherited'}`}>
-          <div className="drawer-field-head">
-            <div className="field-title-group">
-              <Inbox size={15} />
-              <Typography.Text strong>纸张来源</Typography.Text>
-              <span className={`drawer-override-pill ${useCustomPaperSource ? 'active' : ''}`}>
-                {useCustomPaperSource ? '独立覆盖' : '继承公共默认'}
-              </span>
-            </div>
-            <Switch
-              checked={useCustomPaperSource}
-              onChange={(checked) => {
-                setUseCustomPaperSource(checked);
-                if (!checked) {
-                  setPaperSource(
-                    paperSourceAvailability.enabled
-                      ? resolvePaperSourceChoiceCode(printer, globalSettings.paperSource)
-                      : null,
-                  );
-                }
-              }}
-              disabled={!paperSourceAvailability.enabled}
-            />
-          </div>
-          {paperSourceAvailability.enabled && paperSourceSelectOptions.length > 0 ? (
-            <FloatingSelect
-              value={paperSourceSelectValue}
-              options={paperSourceSelectOptions}
-              onSelect={(nextVal) => {
-                setUseCustomPaperSource(true);
-                setPaperSource(nextVal === autoPaperValue ? null : Number(nextVal));
-              }}
-              ariaLabel="单文件纸张来源"
-              triggerClassName="printer-selector-btn"
-              triggerTitle="选择此文件的进纸盒"
-              triggerContent={
-                <>
-                  <span className="printer-active-name">
-                    {describePaperSource(printer, paperSource, paperSourceLabels)}
+          <div className="drawer-params-grid">
+            <div className={`drawer-param-cell ${useCustomColor ? 'is-overridden' : 'is-inherited'}`}>
+              <div className="drawer-field-head">
+                <div className="field-title-group">
+                  <Palette size={14} />
+                  <Typography.Text strong className="drawer-param-title">色彩模式</Typography.Text>
+                  <span className={`drawer-override-pill ${useCustomColor ? 'active' : ''}`}>
+                    {useCustomColor ? '已覆盖' : '继承默认'}
                   </span>
-                  <ChevronDown size={15} className="caret-icon" />
-                </>
-              }
-            />
-          ) : (
-            <Alert
-              type="warning"
-              showIcon
-              message={
-                paperSourceAvailability.reason ?? '当前文件无法指定纸张来源，将按打印机默认进纸'
-              }
-            />
-          )}
-        </div>
-
-        <div className={`drawer-section-box ${useCustomPageScale ? 'is-overridden' : 'is-inherited'}`}>
-          <div className="drawer-field-head">
-            <div className="field-title-group">
-              <Maximize2 size={15} />
-              <Typography.Text strong>页面缩放</Typography.Text>
-              <span className={`drawer-override-pill ${useCustomPageScale ? 'active' : ''}`}>
-                {useCustomPageScale ? '独立覆盖' : '继承公共默认'}
-              </span>
+                </div>
+                <Switch
+                  size="small"
+                  checked={useCustomColor}
+                  onChange={(checked) => {
+                    setUseCustomColor(checked);
+                    if (!checked) setColorMode(globalSettings.colorMode);
+                  }}
+                />
+              </div>
+              <div className="setting-segmented">
+                <button
+                  type="button"
+                  className={`seg-btn ${colorMode === 'monochrome' ? 'active' : ''}`}
+                  onClick={() => {
+                    setUseCustomColor(true);
+                    setColorMode('monochrome');
+                  }}
+                >
+                  <CircleDot size={12} />
+                  <span>黑白</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!colorEnabled}
+                  className={`seg-btn ${colorMode === 'color' ? 'active' : ''}`}
+                  onClick={() => {
+                    setUseCustomColor(true);
+                    setColorMode('color');
+                  }}
+                >
+                  <Palette size={12} />
+                  <span>彩色{!colorEnabled ? ' (不支持)' : ''}</span>
+                </button>
+              </div>
             </div>
-            <Switch
-              checked={useCustomPageScale}
-              onChange={(checked) => {
-                setUseCustomPageScale(checked);
-                if (!checked) {
-                  setPageScaleMode(pageScaleAvailability.enabled ? globalSettings.pageScaleMode : 'fit');
-                }
-              }}
-              disabled={!pageScaleAvailability.enabled || isHandoutLayout}
-            />
-          </div>
-          <div className="setting-segmented three-cols">
-            {(
-              [
-                { value: 'fit', label: '适合页面（防裁切）' },
-                { value: 'actual', label: '实际大小（100%）' },
-                { value: 'shrink', label: '仅缩小超幅页' },
-              ] as const
-            ).map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                disabled={!pageScaleAvailability.enabled || isHandoutLayout}
-                className={`seg-btn ${pageScaleMode === option.value ? 'active' : ''}`}
-                onClick={() => {
-                  setUseCustomPageScale(true);
-                  setPageScaleMode(option.value);
-                }}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
-          {!pageScaleAvailability.enabled && (
-            <Alert
-              type="info"
-              showIcon
-              message={pageScaleAvailability.reason ?? '当前文件类型默认按适合页面输出'}
-            />
-          )}
-        </div>
 
-        <div className={`drawer-section-box ${useCustomCopies ? 'is-overridden' : 'is-inherited'}`}>
-          <div className="drawer-field-head">
-            <div className="field-title-group">
-              <Copy size={15} />
-              <Typography.Text strong>打印份数</Typography.Text>
-              <span className={`drawer-override-pill ${useCustomCopies ? 'active' : ''}`}>
-                {useCustomCopies ? '独立覆盖' : '继承公共默认'}
-              </span>
+            <div className={`drawer-param-cell ${useCustomCopies ? 'is-overridden' : 'is-inherited'}`}>
+              <div className="drawer-field-head">
+                <div className="field-title-group">
+                  <Copy size={14} />
+                  <Typography.Text strong className="drawer-param-title">打印份数</Typography.Text>
+                  <span className={`drawer-override-pill ${useCustomCopies ? 'active' : ''}`}>
+                    {useCustomCopies ? '已覆盖' : '继承默认'}
+                  </span>
+                </div>
+                <Switch
+                  size="small"
+                  checked={useCustomCopies}
+                  onChange={(checked) => {
+                    setUseCustomCopies(checked);
+                    if (!checked) setCopies(globalSettings.copies);
+                  }}
+                />
+              </div>
+              <div className="stepper-input">
+                <button
+                  type="button"
+                  className="stepper-btn"
+                  aria-label="减少份数"
+                  onClick={() => {
+                    setUseCustomCopies(true);
+                    setCopies((current) => Math.max(1, current - 1));
+                  }}
+                >
+                  -
+                </button>
+                <div className="stepper-val">{copies} 份</div>
+                <button
+                  type="button"
+                  className="stepper-btn"
+                  aria-label="增加份数"
+                  onClick={() => {
+                    setUseCustomCopies(true);
+                    setCopies((current) => Math.min(99, current + 1));
+                  }}
+                >
+                  +
+                </button>
+              </div>
             </div>
-            <Switch
-              checked={useCustomCopies}
-              onChange={(checked) => {
-                setUseCustomCopies(checked);
-                if (!checked) setCopies(globalSettings.copies);
-              }}
-            />
-          </div>
-          <div className="stepper-input drawer-stepper">
-            <button
-              type="button"
-              className="stepper-btn"
-              aria-label="减少份数"
-              onClick={() => {
-                setUseCustomCopies(true);
-                setCopies((current) => Math.max(1, current - 1));
-              }}
-            >
-              -
-            </button>
-            <div className="stepper-val">{copies} 份</div>
-            <button
-              type="button"
-              className="stepper-btn"
-              aria-label="增加份数"
-              onClick={() => {
-                setUseCustomCopies(true);
-                setCopies((current) => Math.min(99, current + 1));
-              }}
-            >
-              +
-            </button>
+
+            <div className={`drawer-param-cell ${useCustomSides ? 'is-overridden' : 'is-inherited'}`}>
+              <div className="drawer-field-head">
+                <div className="field-title-group">
+                  <BookOpen size={14} />
+                  <Typography.Text strong className="drawer-param-title">单双面与装订</Typography.Text>
+                  <span className={`drawer-override-pill ${useCustomSides ? 'active' : ''}`}>
+                    {useCustomSides ? '已覆盖' : '继承默认'}
+                  </span>
+                </div>
+                <Switch
+                  size="small"
+                  checked={useCustomSides}
+                  disabled={!duplexAvailability.enabled}
+                  onChange={(checked) => {
+                    setUseCustomSides(checked);
+                    if (!checked) {
+                      setSidesMode(duplexAvailability.enabled ? globalSettings.sidesMode : 'simplex');
+                      setFlipMode(globalSettings.flipMode);
+                    }
+                  }}
+                />
+              </div>
+              <div className="setting-segmented three-cols">
+                <button
+                  type="button"
+                  className={`seg-btn ${sidesMode === 'simplex' ? 'active' : ''}`}
+                  onClick={() => {
+                    if (duplexAvailability.enabled) setUseCustomSides(true);
+                    setSidesMode('simplex');
+                  }}
+                >
+                  单面
+                </button>
+                <button
+                  type="button"
+                  disabled={!duplexAvailability.enabled}
+                  className={`seg-btn ${sidesMode === 'duplex' && flipMode === 'longEdge' ? 'active' : ''}`}
+                  onClick={() => {
+                    setUseCustomSides(true);
+                    setSidesMode('duplex');
+                    setFlipMode('longEdge');
+                  }}
+                >
+                  双面长边
+                </button>
+                <button
+                  type="button"
+                  disabled={!duplexAvailability.enabled}
+                  className={`seg-btn ${sidesMode === 'duplex' && flipMode === 'shortEdge' ? 'active' : ''}`}
+                  onClick={() => {
+                    setUseCustomSides(true);
+                    setSidesMode('duplex');
+                    setFlipMode('shortEdge');
+                  }}
+                >
+                  双面短边
+                </button>
+              </div>
+              {!duplexAvailability.enabled && (
+                <div className="drawer-inline-hint">
+                  {duplexAvailability.reason ?? '当前不可使用双面'}；按单面计算。
+                </div>
+              )}
+            </div>
+
+            <div className={`drawer-param-cell ${useCustomPaperSource ? 'is-overridden' : 'is-inherited'}`}>
+              <div className="drawer-field-head">
+                <div className="field-title-group">
+                  <Inbox size={14} />
+                  <Typography.Text strong className="drawer-param-title">纸张来源</Typography.Text>
+                  <span className={`drawer-override-pill ${useCustomPaperSource ? 'active' : ''}`}>
+                    {useCustomPaperSource ? '已覆盖' : '继承默认'}
+                  </span>
+                </div>
+                <Switch
+                  size="small"
+                  checked={useCustomPaperSource}
+                  onChange={(checked) => {
+                    setUseCustomPaperSource(checked);
+                    if (!checked) {
+                      setPaperSource(
+                        paperSourceAvailability.enabled
+                          ? resolvePaperSourceChoiceCode(printer, globalSettings.paperSource)
+                          : null,
+                      );
+                    }
+                  }}
+                  disabled={!paperSourceAvailability.enabled}
+                />
+              </div>
+              {paperSourceAvailability.enabled && paperSourceSelectOptions.length > 0 ? (
+                <FloatingSelect
+                  value={paperSourceSelectValue}
+                  options={paperSourceSelectOptions}
+                  onSelect={(nextVal) => {
+                    setUseCustomPaperSource(true);
+                    setPaperSource(nextVal === autoPaperValue ? null : Number(nextVal));
+                  }}
+                  ariaLabel="单文件纸张来源"
+                  triggerClassName="printer-selector-btn drawer-paper-select"
+                  triggerTitle="选择此文件的进纸盒"
+                  triggerContent={
+                    <>
+                      <span className="printer-active-name">
+                        {describePaperSource(printer, paperSource, paperSourceLabels)}
+                      </span>
+                      <ChevronDown size={15} className="caret-icon" />
+                    </>
+                  }
+                />
+              ) : (
+                <div className="drawer-inline-hint is-warning">
+                  {paperSourceAvailability.reason ?? '当前文件无法指定纸张来源，将按打印机默认进纸'}
+                </div>
+              )}
+            </div>
+
+            <div className={`drawer-param-cell is-full-span ${useCustomPageScale ? 'is-overridden' : 'is-inherited'}`}>
+              <div className="drawer-field-head">
+                <div className="field-title-group">
+                  <Maximize2 size={14} />
+                  <Typography.Text strong className="drawer-param-title">页面缩放</Typography.Text>
+                  <span className={`drawer-override-pill ${useCustomPageScale ? 'active' : ''}`}>
+                    {useCustomPageScale ? '已覆盖' : '继承默认'}
+                  </span>
+                </div>
+                <Switch
+                  size="small"
+                  checked={useCustomPageScale}
+                  onChange={(checked) => {
+                    setUseCustomPageScale(checked);
+                    if (!checked) {
+                      setPageScaleMode(pageScaleAvailability.enabled ? globalSettings.pageScaleMode : 'fit');
+                    }
+                  }}
+                  disabled={!pageScaleAvailability.enabled || isHandoutLayout}
+                />
+              </div>
+              <div className="setting-segmented three-cols">
+                {(
+                  [
+                    { value: 'fit', label: '适合页面（防裁切）' },
+                    { value: 'actual', label: '实际大小（100%）' },
+                    { value: 'shrink', label: '仅缩小超幅页' },
+                  ] as const
+                ).map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    disabled={!pageScaleAvailability.enabled || isHandoutLayout}
+                    className={`seg-btn ${pageScaleMode === option.value ? 'active' : ''}`}
+                    onClick={() => {
+                      setUseCustomPageScale(true);
+                      setPageScaleMode(option.value);
+                    }}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+              {!pageScaleAvailability.enabled && (
+                <div className="drawer-inline-hint">
+                  {pageScaleAvailability.reason ?? '当前文件类型默认按适合页面输出'}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </Drawer>
