@@ -159,8 +159,8 @@ export function UpdateModal({ open, updateInfo, proxyConfig, onClose }: UpdateMo
             <Progress
               percent={progress.percent}
               status="active"
-              strokeColor="#1e5eff"
-              trailColor="#e2e8f0"
+              strokeColor="var(--primary)"
+              trailColor="var(--border-light)"
               showInfo={false}
             />
             <div className="update-modal-progress-info">
