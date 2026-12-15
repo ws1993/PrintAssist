@@ -11,6 +11,7 @@
 //! - GDI only selects DMORIENT_* from the final bitmap aspect ratio.
 //! - Pixels are never rotated again after render.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use windows::core::HSTRING;
@@ -21,8 +22,9 @@ use windows::Storage::StorageFile;
 use windows::Storage::Streams::InMemoryRandomAccessStream;
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 
-use super::image_print::{print_decoded_pages, query_printer_logical_dpi, DecodedImage};
+use super::image_print::{print_page_stream, query_printer_logical_dpi, DecodedImage};
 use super::pdf_raster_d2d::{destination_pixels_for_page_size, NativePdfRasterContext};
+use super::PrintColorMode;
 
 /// PDF page DIPs (PdfPage.Size) are defined at 96 units/inch.
 const PDF_DIP_DPI: f64 = 96.0;
@@ -33,15 +35,19 @@ const MAX_RENDER_DPI: u32 = 300;
 /// Hard max edge length to avoid multi-hundred-MB page buffers.
 const MAX_RENDER_EDGE_PX: u32 = 5000;
 
-/// Prints a PDF while preserving per-page orientation and honoring `scale_mode`.
+/// Prints a PDF while preserving per-page orientation, honoring `scale_mode`,
+/// `color_mode`, and optional 1-based `selected_pages` without materializing
+/// all 300 DPI bitmaps in RAM at once.
 pub fn print_pdf_to_printer(
     file_path: &Path,
     printer_name: &str,
     copies: u32,
     sides: crate::documents::PrintSides,
+    color_mode: PrintColorMode,
     paper_source: Option<u16>,
     scale_mode: crate::documents::PageScaleMode,
     handout: bool,
+    selected_pages: Option<&[u32]>,
 ) -> Result<(), String> {
     if !file_path.exists() {
         return Err(format!("文件不存在：{}", file_path.display()));
@@ -52,19 +58,86 @@ pub fn print_pdf_to_printer(
 
     let target_dpi =
         choose_render_dpi(query_printer_logical_dpi(printer_name).unwrap_or(MAX_RENDER_DPI));
-    let pages = render_pdf_pages_in_process(file_path, target_dpi)?;
-    if pages.is_empty() {
-        return Err("PDF 渲染后没有页面".to_string());
+    let absolute_path = canonicalize_existing_path(file_path)?;
+    let path_text = absolute_path
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .to_string();
+
+    let com_initialized = initialize_com_apartment()?;
+    let print_result = (|| {
+        let storage_file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path_text.as_str()))
+            .map_err(|error| format!("打开 PDF 文件失败：{error}"))?
+            .get()
+            .map_err(|error| format!("打开 PDF 文件失败：{error}"))?;
+
+        let pdf_document = PdfDocument::LoadFromFileAsync(&storage_file)
+            .map_err(|error| format!("加载 PDF 失败：{error}"))?
+            .get()
+            .map_err(|error| format!("加载 PDF 失败：{error}"))?;
+
+        let page_count = pdf_document
+            .PageCount()
+            .map_err(|error| format!("读取 PDF 页数失败：{error}"))?;
+        if page_count == 0 {
+            return Err("PDF 不含任何页面".to_string());
+        }
+
+        let pages_to_print = resolve_pages_to_print(page_count, selected_pages)?;
+        let d2d_context = NativePdfRasterContext::new().ok();
+
+        print_page_stream(
+            pages_to_print.len(),
+            |stream_index| {
+                let page_number = pages_to_print[stream_index];
+                let page = pdf_document
+                    .GetPage(page_number - 1)
+                    .map_err(|error| format!("读取第 {page_number} 页失败：{error}"))?;
+                let render_res = render_single_page(&page, target_dpi, d2d_context.as_ref())
+                    .map_err(|error| format!("渲染第 {page_number} 页失败：{error}"));
+                let _ = page.Close();
+                let mut decoded = render_res?;
+                if color_mode == PrintColorMode::Monochrome {
+                    decoded.to_monochrome_in_place();
+                }
+                Ok(Cow::Owned(decoded))
+            },
+            printer_name,
+            copies,
+            sides,
+            color_mode,
+            paper_source,
+            scale_mode,
+            handout,
+        )
+    })();
+
+    if com_initialized {
+        unsafe {
+            CoUninitialize();
+        }
     }
-    print_decoded_pages(
-        &pages,
-        printer_name,
-        copies,
-        sides,
-        paper_source,
-        scale_mode,
-        handout,
-    )
+    print_result
+}
+
+fn resolve_pages_to_print(
+    page_count: u32,
+    selected_pages: Option<&[u32]>,
+) -> Result<Vec<u32>, String> {
+    match selected_pages {
+        None => Ok((1..=page_count).collect()),
+        Some(list) => {
+            if list.is_empty() {
+                return Err("页码范围未匹配到任何页面".to_string());
+            }
+            for &page_number in list {
+                if page_number < 1 || page_number > page_count {
+                    return Err(format!("页码 {page_number} 超出文档总页数 {page_count}"));
+                }
+            }
+            Ok(list.to_vec())
+        }
+    }
 }
 
 /// Render each PDF page in-process to a print-quality BGRA bitmap.
@@ -334,11 +407,25 @@ mod tests {
             "Microsoft Print to PDF",
             1,
             crate::documents::PrintSides::Simplex,
+            PrintColorMode::Monochrome,
             None,
             crate::documents::PageScaleMode::Fit,
             false,
+            None,
         );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn resolve_pages_to_print_validates_bounds_and_preserves_selection() {
+        assert_eq!(resolve_pages_to_print(4, None).unwrap(), vec![1, 2, 3, 4]);
+        assert_eq!(
+            resolve_pages_to_print(5, Some(&[1, 3, 5])).unwrap(),
+            vec![1, 3, 5]
+        );
+        assert!(resolve_pages_to_print(5, Some(&[])).is_err());
+        assert!(resolve_pages_to_print(5, Some(&[1, 6])).is_err());
+        assert!(resolve_pages_to_print(5, Some(&[0])).is_err());
     }
 
     #[test]

@@ -6,6 +6,7 @@
 //! 2. Sets printer DEVMODE orientation from the resulting aspect ratio
 //! 3. Scales the bitmap to fill the printable area as much as possible
 
+use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::mem::{size_of, zeroed};
 use std::os::windows::ffi::OsStrExt;
@@ -17,11 +18,11 @@ use windows::Win32::Foundation::{BOOL, GENERIC_READ, HANDLE, HGLOBAL, HWND, RECT
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleBitmap, CreateCompatibleDC, CreateDCW, DeleteDC, DeleteObject, GetDeviceCaps,
     ResetDCW, SelectObject, SetBrushOrgEx, SetStretchBltMode, StretchBlt, StretchDIBits,
-    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DEVMODEW, DEVMODE_DUPLEX, DIB_RGB_COLORS,
-    DMDUP_HORIZONTAL, DMDUP_SIMPLEX, DMDUP_VERTICAL, DMORIENT_LANDSCAPE, DMORIENT_PORTRAIT,
-    DM_DEFAULTSOURCE, DM_DUPLEX, DM_IN_BUFFER, DM_ORIENTATION, DM_OUT_BUFFER, HALFTONE, HBITMAP,
-    HDC, HORZRES, LOGPIXELSX, LOGPIXELSY, PHYSICALHEIGHT, PHYSICALOFFSETX, PHYSICALOFFSETY,
-    PHYSICALWIDTH, SRCCOPY, VERTRES,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DEVMODEW, DEVMODE_COLOR, DEVMODE_DUPLEX, DIB_RGB_COLORS,
+    DMCOLOR_COLOR, DMCOLOR_MONOCHROME, DMDUP_HORIZONTAL, DMDUP_SIMPLEX, DMDUP_VERTICAL,
+    DMORIENT_LANDSCAPE, DMORIENT_PORTRAIT, DM_COLOR, DM_DEFAULTSOURCE, DM_DUPLEX, DM_IN_BUFFER,
+    DM_ORIENTATION, DM_OUT_BUFFER, HALFTONE, HBITMAP, HDC, HORZRES, LOGPIXELSX, LOGPIXELSY,
+    PHYSICALHEIGHT, PHYSICALOFFSETX, PHYSICALOFFSETY, PHYSICALWIDTH, SRCCOPY, VERTRES,
 };
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppBGRA, IWICBitmapFrameDecode, IWICBitmapSource,
@@ -40,7 +41,7 @@ use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, STREAM_SEEK_END, STREAM_SEEK_SET,
 };
 
-use super::{PageScaleMode, PrintSides};
+use super::{PageScaleMode, PrintColorMode, PrintSides};
 
 /// Prints an image while preserving its orientation and maximizing page coverage.
 pub fn print_image_to_printer(
@@ -48,6 +49,7 @@ pub fn print_image_to_printer(
     printer_name: &str,
     copies: u32,
     sides: PrintSides,
+    color_mode: PrintColorMode,
     paper_source: Option<u16>,
 ) -> Result<(), String> {
     if !file_path.exists() {
@@ -57,12 +59,16 @@ pub fn print_image_to_printer(
         return Err("打印机名称不能为空".to_string());
     }
 
-    let decoded = decode_image_bgra(file_path)?;
+    let mut decoded = decode_image_bgra(file_path)?;
+    if color_mode == PrintColorMode::Monochrome {
+        decoded.to_monochrome_in_place();
+    }
     print_decoded_pages(
         std::slice::from_ref(&decoded),
         printer_name,
         copies,
         sides,
+        color_mode,
         paper_source,
         PageScaleMode::Fit,
         false,
@@ -112,11 +118,53 @@ pub fn print_decoded_pages(
     printer_name: &str,
     copies: u32,
     sides: PrintSides,
+    color_mode: PrintColorMode,
     paper_source: Option<u16>,
     scale_mode: PageScaleMode,
     handout: bool,
 ) -> Result<(), String> {
-    if pages.is_empty() {
+    print_page_stream(
+        pages.len(),
+        |index| {
+            let page = &pages[index];
+            if color_mode == PrintColorMode::Monochrome && !page.is_grayscale() {
+                let mut mono = page.clone();
+                mono.to_monochrome_in_place();
+                Ok(Cow::Owned(mono))
+            } else {
+                Ok(Cow::Borrowed(page))
+            }
+        },
+        printer_name,
+        copies,
+        sides,
+        color_mode,
+        paper_source,
+        scale_mode,
+        handout,
+    )
+}
+
+/// Streams pages one sheet at a time into GDI without holding the entire
+/// document's 300 DPI bitmaps in RAM simultaneously.
+///
+/// Peak bitmap memory stays bounded to 1 page (or 2 pages in handout mode),
+/// turning multi-GB 100+ page PDF allocations into ~35–70 MB constant memory.
+pub fn print_page_stream<'a, F>(
+    total_pages: usize,
+    mut fetch_page: F,
+    printer_name: &str,
+    copies: u32,
+    sides: PrintSides,
+    color_mode: PrintColorMode,
+    paper_source: Option<u16>,
+    scale_mode: PageScaleMode,
+    handout: bool,
+) -> Result<(), String>
+where
+    F: FnMut(usize) -> Result<Cow<'a, DecodedImage>, String>,
+{
+    if total_pages == 0 {
         return Err("没有可打印的页面".to_string());
     }
     if printer_name.trim().is_empty() {
@@ -125,10 +173,12 @@ pub fn print_decoded_pages(
 
     let copy_count = copies.max(1);
     for _ in 0..copy_count {
-        print_decoded_pages_once(
-            pages,
+        print_page_stream_once(
+            total_pages,
+            &mut fetch_page,
             printer_name,
             sides,
+            color_mode,
             paper_source,
             scale_mode,
             handout,
@@ -146,6 +196,27 @@ pub struct DecodedImage {
     /// Physical page size in inches `(width, height)` when known (e.g. from PDF page DIPs).
     /// Images leave this as `None` so they always use printable-area Fit scaling.
     pub physical_size_inches: Option<(f64, f64)>,
+}
+
+impl DecodedImage {
+    /// Convert BGRA8 pixels to grayscale in place using ITU-R BT.601 integer luma.
+    pub fn to_monochrome_in_place(&mut self) {
+        for pixel in self.pixels.chunks_exact_mut(4) {
+            let b = u32::from(pixel[0]);
+            let g = u32::from(pixel[1]);
+            let r = u32::from(pixel[2]);
+            let luma = ((29 * b + 150 * g + 77 * r + 128) >> 8) as u8;
+            pixel[0] = luma;
+            pixel[1] = luma;
+            pixel[2] = luma;
+        }
+    }
+
+    pub fn is_grayscale(&self) -> bool {
+        self.pixels
+            .chunks_exact(4)
+            .all(|pixel| pixel[0] == pixel[1] && pixel[1] == pixel[2])
+    }
 }
 
 pub fn decode_image_bgra(file_path: &Path) -> Result<DecodedImage, String> {
@@ -294,14 +365,41 @@ fn read_exif_orientation(frame: &IWICBitmapFrameDecode) -> Option<u16> {
     }
 }
 
-fn print_decoded_pages_once(
-    pages: &[DecodedImage],
+fn fetch_sheet_group<'a, F>(
+    start_index: usize,
+    step: usize,
+    total_pages: usize,
+    fetch_page: &mut F,
+    color_mode: PrintColorMode,
+) -> Result<Vec<Cow<'a, DecodedImage>>, String>
+where
+    F: FnMut(usize) -> Result<Cow<'a, DecodedImage>, String>,
+{
+    let end_index = (start_index + step).min(total_pages);
+    let mut group = Vec::with_capacity(end_index - start_index);
+    for page_index in start_index..end_index {
+        let mut page = fetch_page(page_index)?;
+        if color_mode == PrintColorMode::Monochrome && !page.is_grayscale() {
+            page.to_mut().to_monochrome_in_place();
+        }
+        group.push(page);
+    }
+    Ok(group)
+}
+
+fn print_page_stream_once<'a, F>(
+    total_pages: usize,
+    fetch_page: &mut F,
     printer_name: &str,
     sides: PrintSides,
+    color_mode: PrintColorMode,
     paper_source: Option<u16>,
     scale_mode: PageScaleMode,
     handout: bool,
-) -> Result<(), String> {
+) -> Result<(), String>
+where
+    F: FnMut(usize) -> Result<Cow<'a, DecodedImage>, String>,
+{
     let printer_wide = os_str_to_wide(OsStr::new(printer_name));
     let mut printer_handle = HANDLE::default();
     unsafe {
@@ -310,12 +408,16 @@ fn print_decoded_pages_once(
     }
     let _printer_guard = PrinterGuard(printer_handle);
 
-    let sheet_groups: Vec<&[DecodedImage]> = if handout {
-        pages.chunks(HANDOUT_PAGES_PER_SHEET).collect()
-    } else {
-        pages.chunks(1).collect()
-    };
-    let (first_sheet_width, first_sheet_height) = sheet_dimensions(sheet_groups[0]);
+    let step = if handout { HANDOUT_PAGES_PER_SHEET } else { 1 };
+    let mut first_group = Some(fetch_sheet_group(
+        0,
+        step,
+        total_pages,
+        fetch_page,
+        color_mode,
+    )?);
+    let (first_sheet_width, first_sheet_height) =
+        sheet_dimensions_cow(first_group.as_ref().expect("first group present"));
 
     let mut base_devmode = query_devmode(printer_handle, &printer_wide)?;
     let mut page_devmode = prepare_page_devmode(
@@ -325,6 +427,7 @@ fn print_decoded_pages_once(
         first_sheet_width,
         first_sheet_height,
         sides,
+        color_mode,
         paper_source,
     )?;
 
@@ -356,10 +459,15 @@ fn print_decoded_pages_once(
     }
 
     let page_result = (|| {
-        for group in &sheet_groups {
+        let mut sheet_start = 0;
+        while sheet_start < total_pages {
+            let group = match first_group.take() {
+                Some(cached_first) => cached_first,
+                None => fetch_sheet_group(sheet_start, step, total_pages, fetch_page, color_mode)?,
+            };
             // Sheet aspect decides the printer coordinate system: two slides
             // side by side are wider than tall, so the sheet prints landscape.
-            let (sheet_width, sheet_height) = sheet_dimensions(group);
+            let (sheet_width, sheet_height) = sheet_dimensions_cow(&group);
             page_devmode = prepare_page_devmode(
                 printer_handle,
                 &printer_wide,
@@ -367,6 +475,7 @@ fn print_decoded_pages_once(
                 sheet_width,
                 sheet_height,
                 sides,
+                color_mode,
                 paper_source,
             )?;
             let reset = unsafe { ResetDCW(hdc, page_devmode.as_ptr() as *const DEVMODEW) };
@@ -378,13 +487,15 @@ fn print_decoded_pages_once(
                 return Err("StartPage 失败".to_string());
             }
             if handout {
-                draw_handout_sheet(hdc, group)?;
+                draw_handout_sheet_cow(hdc, &group)?;
             } else {
-                draw_image_on_page(hdc, &group[0], scale_mode)?;
+                draw_image_on_page(hdc, group[0].as_ref(), scale_mode)?;
             }
             if unsafe { EndPage(hdc) } <= 0 {
                 return Err("EndPage 失败".to_string());
             }
+            // `group` drops here, immediately freeing this sheet's 300 DPI bitmaps.
+            sheet_start += step;
         }
         Ok(())
     })();
@@ -834,8 +945,8 @@ fn query_devmode(printer_handle: HANDLE, printer_wide: &[u16]) -> Result<Vec<u8>
     Ok(buffer)
 }
 
-/// Clone base DEVMODE, apply content-matched orientation, then let the driver
-/// validate/merge via DocumentPropertiesW(DM_IN_BUFFER | DM_OUT_BUFFER).
+/// Clone base DEVMODE, apply content-matched orientation, duplex, color and paper source,
+/// then let the driver validate/merge via DocumentPropertiesW(DM_IN_BUFFER | DM_OUT_BUFFER).
 fn prepare_page_devmode(
     printer_handle: HANDLE,
     printer_wide: &[u16],
@@ -843,11 +954,13 @@ fn prepare_page_devmode(
     content_width: u32,
     content_height: u32,
     sides: PrintSides,
+    color_mode: PrintColorMode,
     paper_source: Option<u16>,
 ) -> Result<Vec<u8>, String> {
     let mut modified = base_devmode.to_vec();
     set_page_orientation_from_content(&mut modified, content_width, content_height);
     set_duplex_from_sides(&mut modified, sides);
+    set_color_from_mode(&mut modified, color_mode);
     if let Some(code) = paper_source {
         set_paper_source_from_code(&mut modified, code);
     }
@@ -924,6 +1037,23 @@ fn set_duplex_from_sides(devmode_bytes: &mut [u8], sides: PrintSides) {
     devmode.dmDuplex = requested_duplex;
 }
 
+/// Apply the resolved color mode (`dmColor`) to the DEVMODE so physical color
+/// printers switch hardware toner/ink paths appropriately.
+fn set_color_from_mode(devmode_bytes: &mut [u8], color_mode: PrintColorMode) {
+    if devmode_bytes.len() < size_of::<DEVMODEW>() {
+        return;
+    }
+
+    let requested_color: DEVMODE_COLOR = match color_mode {
+        PrintColorMode::Monochrome => DMCOLOR_MONOCHROME,
+        PrintColorMode::Color => DMCOLOR_COLOR,
+    };
+
+    let devmode = unsafe { &mut *(devmode_bytes.as_mut_ptr() as *mut DEVMODEW) };
+    devmode.dmFields |= DM_COLOR;
+    devmode.dmColor = requested_color;
+}
+
 /// Tolerance (~2 mm) before `Shrink` considers a page oversized relative to physical paper.
 /// Prevents rounding differences (e.g. 210.0mm vs 209.9mm A4) from triggering unnecessary downscaling.
 const OVERSIZE_TOLERANCE_INCHES: f64 = 0.08;
@@ -983,7 +1113,18 @@ fn query_printer_page_metrics(hdc: HDC) -> Result<PrinterPageMetrics, String> {
 /// 两页并排时整张纸的合成尺寸：宽度相加，高度取高者。
 ///
 /// 这个尺寸只用于选出匹配的打印机坐标系（横向/纵向），不参与像素运算。
+#[cfg(test)]
 fn sheet_dimensions(group: &[DecodedImage]) -> (u32, u32) {
+    let width = group
+        .iter()
+        .map(|page| page.width as u64)
+        .sum::<u64>()
+        .min(u64::from(u32::MAX)) as u32;
+    let height = group.iter().map(|page| page.height).max().unwrap_or(1);
+    (width.max(1), height.max(1))
+}
+
+fn sheet_dimensions_cow(group: &[Cow<'_, DecodedImage>]) -> (u32, u32) {
     let width = group
         .iter()
         .map(|page| page.width as u64)
@@ -998,12 +1139,12 @@ fn sheet_dimensions(group: &[DecodedImage]) -> (u32, u32) {
 /// 每格内部固定按「适合页面」等比缩放居中：并排场景下逐页 1:1 物理尺寸
 /// 既会裁切也无意义，界面在选定讲义版面时同步禁用「页面缩放」。
 /// 页数为奇数时末页留在左侧一格，与 Acrobat / PowerPoint 讲义一致。
-fn draw_handout_sheet(hdc: HDC, group: &[DecodedImage]) -> Result<(), String> {
+fn draw_handout_sheet_cow(hdc: HDC, group: &[Cow<'_, DecodedImage>]) -> Result<(), String> {
     let metrics = query_printer_page_metrics(hdc)?;
     for (index, page) in group.iter().enumerate() {
         blit_image(
             hdc,
-            page,
+            page.as_ref(),
             handout_cell_rect(
                 metrics.printable_width,
                 metrics.printable_height,
@@ -1340,9 +1481,40 @@ mod tests {
             "Microsoft Print to PDF",
             1,
             PrintSides::Simplex,
+            PrintColorMode::Monochrome,
             None,
         );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn color_mode_maps_to_devmode_color_field_and_grayscale_pixels() {
+        let mut devmode: DEVMODEW = unsafe { zeroed() };
+        let devmode_bytes = unsafe {
+            std::slice::from_raw_parts_mut(
+                (&mut devmode as *mut DEVMODEW).cast::<u8>(),
+                size_of::<DEVMODEW>(),
+            )
+        };
+
+        set_color_from_mode(devmode_bytes, PrintColorMode::Monochrome);
+        assert_eq!(devmode.dmFields & DM_COLOR, DM_COLOR);
+        assert_eq!(devmode.dmColor, DMCOLOR_MONOCHROME);
+
+        set_color_from_mode(devmode_bytes, PrintColorMode::Color);
+        assert_eq!(devmode.dmColor, DMCOLOR_COLOR);
+
+        let mut img = DecodedImage {
+            width: 2,
+            height: 1,
+            pixels: vec![0, 0, 255, 255, 255, 128, 0, 200],
+            physical_size_inches: None,
+        };
+        assert!(!img.is_grayscale());
+        img.to_monochrome_in_place();
+        assert!(img.is_grayscale());
+        assert_eq!(img.pixels[3], 255);
+        assert_eq!(img.pixels[7], 200);
     }
 
     #[test]

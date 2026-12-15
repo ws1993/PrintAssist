@@ -1,4 +1,5 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Emitter};
@@ -13,7 +14,7 @@ use crate::contracts::{
 use crate::ingress::{collect_path_argument, is_supported_file};
 use crate::printers;
 use crate::printing::batch::{drive_batch, BatchControl, BatchEvent, DEFAULT_ITEM_TIMEOUT};
-use crate::printing::job_runner::print_single_item;
+use crate::printing::job_runner::print_single_item_with_printer;
 
 const GITHUB_LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/ws1993/PrintAssist/releases/latest";
@@ -257,22 +258,30 @@ pub async fn pick_folder_files(app: AppHandle) -> Result<Vec<String>, String> {
         return Ok(Vec::new());
     };
 
-    let mut paths = Vec::new();
-    collect_path_argument(&folder_path.to_string_lossy(), &mut paths);
-    authorize_paths(&paths);
-    Ok(paths)
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut paths = Vec::new();
+        collect_path_argument(&folder_path.to_string_lossy(), &mut paths);
+        authorize_paths(&paths);
+        paths
+    })
+    .await
+    .map_err(|error| format!("文件夹文件扫描失败：{error}"))
 }
 
 /// Expand dropped file/folder paths into supported printable file paths.
 #[tauri::command]
 pub async fn expand_file_paths(paths: Vec<String>) -> Result<Vec<String>, String> {
-    let mut expanded = Vec::new();
-    for path in paths {
-        collect_path_argument(&path, &mut expanded);
-    }
-    // 拖放/文件夹展开所得路径同样是"用户已选择"，在此登记授权。
-    authorize_paths(&expanded);
-    Ok(expanded)
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut expanded = Vec::new();
+        for path in paths {
+            collect_path_argument(&path, &mut expanded);
+        }
+        // 拖放/文件夹展开所得路径同样是"用户已选择"，在此登记授权。
+        authorize_paths(&expanded);
+        expanded
+    })
+    .await
+    .map_err(|error| format!("展开文件路径失败：{error}"))
 }
 
 #[tauri::command]
@@ -294,11 +303,14 @@ pub async fn run_print_batch(
     let _active_batch = ActiveBatchGuard;
 
     tauri::async_runtime::spawn_blocking(move || {
+        // 同一批次内对相同目标打印机只查询一次驱动能力，避免在多文件连打时重复触发 Win32 RPC。
+        let printer_cache: Arc<Mutex<HashMap<String, SystemPrinter>>> =
+            Arc::new(Mutex::new(HashMap::new()));
         drive_batch(
             request.items,
             control,
             DEFAULT_ITEM_TIMEOUT,
-            execute_print_item,
+            move |item| execute_print_item(item, &printer_cache),
             move |event| {
                 let _ = app.emit("print-batch-progress", progress_event(event));
             },
@@ -352,9 +364,29 @@ fn with_active_batch(action: impl FnOnce(&BatchControl)) -> Result<(), String> {
     }
 }
 
-/// 把单份打印机适配成调度器需要的 `Result` 约定。
-fn execute_print_item(item: PrintQueueItemPayload) -> Result<(), String> {
-    let outcome = print_single_item(item);
+/// 把单份打印机适配成调度器需要的 `Result` 约定，并在同批次内复用已校验的打印机快照。
+fn execute_print_item(
+    item: PrintQueueItemPayload,
+    printer_cache: &Mutex<HashMap<String, SystemPrinter>>,
+) -> Result<(), String> {
+    let key = item.settings.printer_name.trim().to_ascii_lowercase();
+    let cached = printer_cache
+        .lock()
+        .ok()
+        .and_then(|guard| guard.get(&key).cloned());
+    let printer = match cached {
+        Some(existing) => Some(existing),
+        None => match printers::find_system_printer_sync(&item.settings.printer_name) {
+            Ok(Some(found)) => {
+                if let Ok(mut guard) = printer_cache.lock() {
+                    guard.insert(key, found.clone());
+                }
+                Some(found)
+            }
+            _ => None,
+        },
+    };
+    let outcome = print_single_item_with_printer(item, printer.as_ref());
     match outcome.status.as_str() {
         "succeeded" => Ok(()),
         _ => Err(outcome.message.unwrap_or_else(|| "打印失败".to_string())),
@@ -695,11 +727,10 @@ pub async fn probe_document_info(path: String) -> Result<DocumentProbeResult, St
             });
         }
 
-        // 3. Plain text files
+        // 3. Plain text files: stream byte chunks up to 16 MB so large .log files
+        // never trigger multi-hundred-MB UTF-8 allocations on queue entry.
         if matches!(ext.as_str(), "txt" | "log" | "md") {
-            if let Ok(content) = std::fs::read_to_string(p) {
-                let line_count = content.lines().count();
-                let pages = ((line_count as u32 + 59) / 60).max(1);
+            if let Ok(pages) = estimate_text_file_pages(p) {
                 return Ok(DocumentProbeResult {
                     page_count: Some(pages),
                     page_range_supported: None,
@@ -733,6 +764,47 @@ fn system_time_to_millis(value: std::io::Result<std::time::SystemTime>) -> Optio
         .ok()
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|duration| duration.as_millis() as i64)
+}
+
+/// Counts lines with a fixed 64 KB buffer up to 16 MB; extrapolates proportionally
+/// for huge log files so queue probing stays O(1) in RAM.
+fn estimate_text_file_pages(path: &Path) -> std::io::Result<u32> {
+    const SAMPLE_LIMIT_BYTES: u64 = 16 * 1024 * 1024;
+    let file = std::fs::File::open(path)?;
+    let total_len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    if total_len == 0 {
+        return Ok(1);
+    }
+
+    let mut reader = file.take(SAMPLE_LIMIT_BYTES);
+    let mut buffer = [0_u8; 64 * 1024];
+    let mut sampled_bytes: u64 = 0;
+    let mut newlines: u64 = 0;
+    let mut last_byte: u8 = b'\n';
+
+    loop {
+        let count = reader.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        sampled_bytes += count as u64;
+        newlines += buffer[..count].iter().filter(|&&b| b == b'\n').count() as u64;
+        last_byte = buffer[count - 1];
+    }
+
+    let mut sampled_lines = newlines;
+    if sampled_bytes > 0 && last_byte != b'\n' {
+        sampled_lines += 1;
+    }
+
+    let estimated_lines = if total_len > sampled_bytes && sampled_bytes > 0 {
+        ((sampled_lines as f64) * (total_len as f64 / sampled_bytes as f64)).ceil() as u64
+    } else {
+        sampled_lines
+    };
+
+    let pages = ((estimated_lines + 59) / 60).clamp(1, u64::from(u32::MAX)) as u32;
+    Ok(pages)
 }
 
 /// Read file modified/created timestamps (ms since epoch) for queue sorting.
@@ -812,5 +884,21 @@ mod tests {
         // hosts 一定存在，两条路径都走 canonicalize 分支。
         assert_eq!(normalize_path_key(raw), expected);
         assert!(!expected.starts_with(r"\\?\"));
+    }
+
+    #[test]
+    fn estimates_text_pages_by_streaming_lines() {
+        let dir = std::env::temp_dir().join(format!("printassist-txt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let empty_file = dir.join("empty.txt");
+        std::fs::write(&empty_file, b"").expect("write empty");
+        assert_eq!(estimate_text_file_pages(&empty_file).unwrap(), 1);
+
+        let multi_page = dir.join("lines.log");
+        let body = (0..121).map(|i| format!("line {i}\n")).collect::<String>();
+        std::fs::write(&multi_page, body.as_bytes()).expect("write lines");
+        assert_eq!(estimate_text_file_pages(&multi_page).unwrap(), 3);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

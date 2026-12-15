@@ -6,6 +6,9 @@
 
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TEMP_PDF_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 use windows::core::{IUnknown, Interface, BSTR, GUID, PCWSTR, VARIANT};
 use windows::Win32::System::Com::{
@@ -55,12 +58,19 @@ pub struct DispatchObject {
 impl DispatchObject {
     pub fn create_application(prog_id: &str) -> Result<Self, String> {
         let prog_id_wide = windows::core::HSTRING::from(prog_id);
-        let class_id = unsafe { CLSIDFromProgID(&prog_id_wide) }
-            .map_err(|error| format!("找不到 {prog_id}（请确认已安装桌面版 Office）：{error}"))?;
+        let class_id = unsafe { CLSIDFromProgID(&prog_id_wide) }.map_err(|error| {
+            format!(
+                "找不到 {prog_id}（请确认已安装完整桌面版 Microsoft Office，精简版或仅安装 WPS 可能缺少 COM 组件）：{}",
+                explain_com_error(&error)
+            )
+        })?;
 
         let dispatch: IDispatch = unsafe { CoCreateInstance(&class_id, None, CLSCTX_LOCAL_SERVER) }
             .map_err(|error| {
-                format!("创建 {prog_id} 失败（请确认已安装桌面版 Office）：{error}")
+                format!(
+                    "启动 {prog_id} 失败（请确认桌面版 Office 可正常打开且未被系统禁用）：{}",
+                    explain_com_error(&error)
+                )
             })?;
 
         Ok(Self { dispatch })
@@ -178,10 +188,11 @@ impl DispatchObject {
         if let Err(error) = invoke_result {
             let detail = format_exception_info(&exception_info);
             free_exception_info(&mut exception_info);
+            let explained = explain_com_error(&error);
             if detail.is_empty() {
-                return Err(format!("调用 {name} 失败：{error}"));
+                return Err(format!("调用 {name} 失败：{explained}"));
             }
-            return Err(format!("调用 {name} 失败：{error}；{detail}"));
+            return Err(format!("调用 {name} 失败：{explained}；{detail}"));
         }
 
         free_exception_info(&mut exception_info);
@@ -253,6 +264,24 @@ fn format_exception_info(exception_info: &EXCEPINFO) -> String {
     }
 }
 
+/// Maps common opaque Office COM HRESULTs onto actionable user guidance.
+fn explain_com_error(error: &windows::core::Error) -> String {
+    let code = error.code().0 as u32;
+    let hint = match code {
+        0x8004_0154 => Some("组件未注册，请安装完整桌面版 Microsoft Office"),
+        0x8001_0001 | 0x800A_C472 => {
+            Some("Office 当前正忙（可能正处于单元格编辑或弹窗确认状态），请先保存并关闭打开的 Office 窗口后重试")
+        }
+        0x8007_06BA | 0x8007_06BE => Some("Office 后台服务连接中断，请重试"),
+        0x8008_0005 => Some("Office 进程启动超时，请先手动关闭残留的 Word/Excel/PowerPoint 进程后重试"),
+        _ => None,
+    };
+    match hint {
+        Some(advice) => format!("{advice}（0x{code:08X}）"),
+        None => error.to_string(),
+    }
+}
+
 fn free_exception_info(exception_info: &mut EXCEPINFO) {
     unsafe {
         ManuallyDrop::drop(&mut exception_info.bstrSource);
@@ -277,9 +306,11 @@ pub fn absolute_path_text(path: &Path) -> Result<String, String> {
 }
 
 pub fn temporary_pdf_output_path(source_path: &Path) -> PathBuf {
+    let seq = TEMP_PDF_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!(
-        "printassist-{}-{}.pdf",
+        "printassist-{}-{}-{}.pdf",
         std::process::id(),
+        seq,
         source_path
             .file_stem()
             .and_then(|stem| stem.to_str())

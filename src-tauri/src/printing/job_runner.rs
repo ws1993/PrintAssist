@@ -1,23 +1,22 @@
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::thread;
-use std::time::Duration;
+use std::path::Path;
 
-use crate::contracts::{PrintBatchResultItem, PrintQueueItemPayload};
-use crate::documents::office::convert_office_to_pdf_with_options;
-use crate::documents::pdf_pages::extract_pages_to_temp_pdf;
+use crate::contracts::{
+    CapabilitySupport, PrintBatchResultItem, PrintQueueItemPayload, SystemPrinter,
+};
+use crate::documents::page_range::parse_page_range_expression;
+use crate::documents::preview::get_or_convert_office_pdf;
 #[cfg(windows)]
 use crate::documents::print_shell::print_file_to_printer;
 use crate::documents::{
-    detect_document_kind, DocumentKind, ExcelPageOptions, PageScaleMode, PptLayout, PrintSides,
+    detect_document_kind, DocumentKind, ExcelPageOptions, PageScaleMode, PptLayout, PrintColorMode,
+    PrintSides,
 };
 use crate::printers;
 
-/// Shell `printto` / staged PDF handlers may open files asynchronously.
-/// Keep temp PDFs alive long enough for those fallbacks.
-const TEMP_PRINT_FILE_RETENTION: Duration = Duration::from_secs(180);
-
-pub(crate) fn print_single_item(item: PrintQueueItemPayload) -> PrintBatchResultItem {
+pub(crate) fn print_single_item_with_printer(
+    item: PrintQueueItemPayload,
+    cached_printer: Option<&SystemPrinter>,
+) -> PrintBatchResultItem {
     let path = Path::new(&item.path);
     if !path.exists() {
         return failed_item(item, "文件不存在");
@@ -27,9 +26,10 @@ pub(crate) fn print_single_item(item: PrintQueueItemPayload) -> PrintBatchResult
         return failed_item(item, "未指定打印机");
     }
 
-    if let Err(error) = validate_printer_capabilities(&item) {
-        return failed_item(item, &error);
-    }
+    let target_printer = match validate_printer_capabilities(&item, cached_printer) {
+        Ok(printer) => printer,
+        Err(error) => return failed_item(item, &error),
+    };
 
     let kind = detect_document_kind(path);
     if kind == DocumentKind::Unknown {
@@ -49,19 +49,14 @@ pub(crate) fn print_single_item(item: PrintQueueItemPayload) -> PrintBatchResult
         return failed_item(item, "图片/文本不支持自定义页码范围，请使用全部页");
     }
 
-    let mut temporary_paths: Vec<PathBuf> = Vec::new();
-
     #[cfg(windows)]
-    let print_result = print_item_windows(&item, path, kind, custom_range, &mut temporary_paths);
+    let print_result = print_item_windows(&item, path, kind, custom_range, &target_printer);
 
     #[cfg(not(windows))]
     let print_result: Result<(), String> = {
-        let _ = (path, kind, custom_range, &mut temporary_paths);
+        let _ = (path, kind, custom_range, &target_printer);
         Err("当前平台不支持打印".to_string())
     };
-
-    // Keep staged files around for async association fallbacks.
-    schedule_temporary_cleanup(temporary_paths);
 
     match print_result {
         Ok(()) => PrintBatchResultItem {
@@ -89,17 +84,22 @@ fn resolve_print_sides(sides_mode: &str, flip_mode: &str) -> PrintSides {
     }
 }
 
+/// Shell `printto` / staged PDF handlers may open files asynchronously.
 #[cfg(windows)]
 fn print_item_windows(
     item: &PrintQueueItemPayload,
     path: &Path,
     kind: DocumentKind,
     custom_range: bool,
-    temporary_paths: &mut Vec<PathBuf>,
+    target_printer: &SystemPrinter,
 ) -> Result<(), String> {
     let printer = item.settings.printer_name.as_str();
     let copies = item.settings.copies.max(1);
     let sides = resolve_print_sides(&item.settings.sides_mode, &item.settings.flip_mode);
+    let color_mode = PrintColorMode::parse(&item.settings.color_mode);
+    let printer_supports_color = target_printer.color.support == CapabilitySupport::Supported;
+    let force_pdf_for_monochrome =
+        printer_supports_color && color_mode == PrintColorMode::Monochrome;
     let paper_source = item.settings.paper_source;
     let scale_mode = PageScaleMode::parse(&item.settings.page_scale_mode);
     let excel_options = if kind == DocumentKind::Excel {
@@ -124,46 +124,51 @@ fn print_item_windows(
             printer,
             copies,
             sides,
+            color_mode,
             paper_source,
         ),
 
         DocumentKind::Pdf => {
-            let pdf_path = if custom_range {
-                let ranged = extract_pages_to_temp_pdf(path, &item.settings.page_range_expression)?;
-                temporary_paths.push(ranged.clone());
-                ranged
+            let selected_pages = if custom_range {
+                Some(parse_page_range_expression(
+                    &item.settings.page_range_expression,
+                    None,
+                )?)
             } else {
-                path.to_path_buf()
+                None
             };
             print_pdf_preserving_orientation(
-                &pdf_path,
+                path,
                 printer,
                 copies,
                 sides,
+                color_mode,
                 paper_source,
                 scale_mode,
                 false,
+                selected_pages.as_deref(),
             )
         }
 
         DocumentKind::Word => {
-            // COM PrintOut cannot request duplex/paper-source/exact GDI scaling;
+            // COM PrintOut cannot request duplex/paper-source/exact GDI scaling/DEVMODE monochrome;
             // those jobs must go through the PDF path.
             if sides != PrintSides::Simplex
                 || paper_source.is_some()
                 || scale_mode != PageScaleMode::Fit
+                || force_pdf_for_monochrome
             {
                 return fallback_office_via_pdf(
                     item,
                     path,
                     kind,
                     custom_range,
-                    temporary_paths,
                     sides,
+                    color_mode,
                     scale_mode,
                     ExcelPageOptions::default(),
                     PptLayout::default(),
-                    "Word 双面、纸盒或页面缩放打印需要 PDF 路径",
+                    "Word 黑白、双面、纸盒或页面缩放打印需要 PDF 路径",
                 );
             }
             // Word COM PrintOut honors section PageSetup orientation.
@@ -183,8 +188,8 @@ fn print_item_windows(
                         path,
                         kind,
                         custom_range,
-                        temporary_paths,
                         sides,
+                        color_mode,
                         scale_mode,
                         ExcelPageOptions::default(),
                         PptLayout::default(),
@@ -200,22 +205,23 @@ fn print_item_windows(
                 || paper_source.is_some()
                 || scale_mode != PageScaleMode::Fit
                 || !ppt_layout.is_default()
+                || force_pdf_for_monochrome
             {
-                // Custom ranges, duplex, paper source and exact GDI scaling require the PDF path.
+                // Custom ranges, duplex, monochrome on color printers, paper source and exact GDI scaling require the PDF path.
                 let reason = if custom_range {
                     "自定义页码"
                 } else if !ppt_layout.is_default() {
                     "PPT 讲义版面需要 PDF 路径"
                 } else {
-                    "Excel/PPT 双面、纸盒或页面缩放打印需要 PDF 路径"
+                    "Excel/PPT 黑白、双面、纸盒或页面缩放打印需要 PDF 路径"
                 };
                 return fallback_office_via_pdf(
                     item,
                     path,
                     kind,
                     custom_range,
-                    temporary_paths,
                     sides,
+                    color_mode,
                     scale_mode,
                     excel_options,
                     ppt_layout,
@@ -238,8 +244,8 @@ fn print_item_windows(
                     path,
                     kind,
                     false,
-                    temporary_paths,
                     sides,
+                    color_mode,
                     scale_mode,
                     excel_options,
                     ppt_layout,
@@ -276,34 +282,40 @@ fn print_item_windows(
 /// Do not silently fall back to shell `printto`: association handlers often
 /// re-layout landscape pages and reintroduce the 90° content rotation bug.
 #[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
 fn print_pdf_preserving_orientation(
     pdf_path: &Path,
     printer: &str,
     copies: u32,
     sides: PrintSides,
+    color_mode: PrintColorMode,
     paper_source: Option<u16>,
     scale_mode: PageScaleMode,
     handout: bool,
+    selected_pages: Option<&[u32]>,
 ) -> Result<(), String> {
     crate::documents::pdf_print::print_pdf_to_printer(
         pdf_path,
         printer,
         copies,
         sides,
+        color_mode,
         paper_source,
         scale_mode,
         handout,
+        selected_pages,
     )
 }
 
 #[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
 fn fallback_office_via_pdf(
     item: &PrintQueueItemPayload,
     path: &Path,
     kind: DocumentKind,
     custom_range: bool,
-    temporary_paths: &mut Vec<PathBuf>,
     sides: PrintSides,
+    color_mode: PrintColorMode,
     scale_mode: PageScaleMode,
     excel_options: ExcelPageOptions,
     ppt_layout: PptLayout,
@@ -312,18 +324,21 @@ fn fallback_office_via_pdf(
     let printer = item.settings.printer_name.as_str();
     let paper_source = item.settings.paper_source;
     let copies = item.settings.copies.max(1);
+    let force_monochrome = color_mode == PrintColorMode::Monochrome;
 
-    let pdf_path = match convert_office_to_pdf_with_options(path, kind, excel_options) {
-        Ok(pdf) => {
-            temporary_paths.push(pdf.clone());
-            pdf
-        }
+    let pdf_path = match get_or_convert_office_pdf(path, kind, excel_options) {
+        Ok(pdf) => pdf,
         Err(convert_error) => {
             if sides != PrintSides::Simplex {
                 // Duplex cannot be honored through association handlers;
                 // fail loudly instead of silently printing single-sided.
                 return Err(format!(
                     "{prior_error}；Office 转 PDF 失败：{convert_error}；双面打印无法使用关联程序回退"
+                ));
+            }
+            if force_monochrome {
+                return Err(format!(
+                    "{prior_error}；Office 转 PDF 失败：{convert_error}；黑白打印无法使用关联程序回退"
                 ));
             }
             if !excel_options.is_original()
@@ -353,16 +368,13 @@ fn fallback_office_via_pdf(
         }
     };
 
-    let pdf_path = if custom_range {
-        match extract_pages_to_temp_pdf(&pdf_path, &item.settings.page_range_expression) {
-            Ok(ranged) => {
-                temporary_paths.push(ranged.clone());
-                ranged
-            }
-            Err(error) => return Err(error),
-        }
+    let selected_pages = if custom_range {
+        Some(parse_page_range_expression(
+            &item.settings.page_range_expression,
+            None,
+        )?)
     } else {
-        pdf_path
+        None
     };
 
     print_pdf_preserving_orientation(
@@ -370,22 +382,30 @@ fn fallback_office_via_pdf(
         printer,
         copies,
         sides,
+        color_mode,
         paper_source,
         scale_mode,
         !ppt_layout.is_default(),
+        selected_pages.as_deref(),
     )
 }
 
-fn validate_printer_capabilities(item: &PrintQueueItemPayload) -> Result<(), String> {
-    let printers = printers::list_system_printers_sync()?;
-    let printer = printers
-        .into_iter()
-        .find(|candidate| {
+fn validate_printer_capabilities(
+    item: &PrintQueueItemPayload,
+    cached_printer: Option<&SystemPrinter>,
+) -> Result<SystemPrinter, String> {
+    let printer = match cached_printer
+        .filter(|candidate| {
             candidate
                 .name
                 .eq_ignore_ascii_case(&item.settings.printer_name)
         })
-        .ok_or_else(|| format!("找不到打印机：{}", item.settings.printer_name))?;
+        .cloned()
+    {
+        Some(printer) => printer,
+        None => printers::find_system_printer_sync(&item.settings.printer_name)?
+            .ok_or_else(|| format!("找不到打印机：{}", item.settings.printer_name))?,
+    };
 
     if printer.state == crate::contracts::PrinterOperationalState::Offline {
         return Err("打印机离线".to_string());
@@ -416,7 +436,7 @@ fn validate_printer_capabilities(item: &PrintQueueItemPayload) -> Result<(), Str
         }
     }
 
-    Ok(())
+    Ok(printer)
 }
 
 fn failed_item(item: PrintQueueItemPayload, message: &str) -> PrintBatchResultItem {
@@ -427,22 +447,6 @@ fn failed_item(item: PrintQueueItemPayload, message: &str) -> PrintBatchResultIt
         status: "failed".to_string(),
         message: Some(message.to_string()),
     }
-}
-
-fn cleanup_temporary_paths(paths: &[PathBuf]) {
-    for path in paths {
-        let _ = fs::remove_file(path);
-    }
-}
-
-fn schedule_temporary_cleanup(paths: Vec<PathBuf>) {
-    if paths.is_empty() {
-        return;
-    }
-    thread::spawn(move || {
-        thread::sleep(TEMP_PRINT_FILE_RETENTION);
-        cleanup_temporary_paths(&paths);
-    });
 }
 
 #[cfg(test)]

@@ -2,22 +2,23 @@
 
 use super::{
     detect_document_kind, office::convert_office_to_pdf_with_options, DocumentKind,
-    ExcelPageOptions,
+    ExcelOrientation, ExcelPageOptions, ExcelScaleMode,
 };
 use serde::Serialize;
 use std::{
-    collections::{hash_map::DefaultHasher, HashMap},
+    collections::HashMap,
     fs,
-    hash::{Hash, Hasher},
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
-    time::{Duration, SystemTime},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 const DEFAULT_PREVIEW_MAX_EDGE: u32 = 240;
 const MIN_PREVIEW_MAX_EDGE: u32 = 64;
 const MAX_PREVIEW_MAX_EDGE: u32 = 2048;
-const PREVIEW_CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+/// Cross-process persistent cache retention (7 days) and total disk budget (512 MB).
+const PREVIEW_CACHE_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+const PREVIEW_CACHE_MAX_BYTES: u64 = 512 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,9 +53,18 @@ static OFFICE_PREVIEW_CACHE: OnceLock<
     Mutex<HashMap<(PathBuf, ExcelPageOptions), CachedOfficePreview>>,
 > = OnceLock::new();
 
+/// Separate conversion serialization lock so slow Office COM exports never block
+/// fast memory/disk cache hits for already-converted documents.
+static OFFICE_CONVERT_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static PREVIEW_CACHE_CLEANUP_ONCE: OnceLock<()> = OnceLock::new();
+
 fn office_preview_cache(
 ) -> &'static Mutex<HashMap<(PathBuf, ExcelPageOptions), CachedOfficePreview>> {
     OFFICE_PREVIEW_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn office_convert_lock() -> &'static Mutex<()> {
+    OFFICE_CONVERT_LOCK.get_or_init(|| Mutex::new(()))
 }
 
 #[tauri::command]
@@ -102,33 +112,69 @@ fn prepare_document_preview_blocking(
     }
 }
 
+/// Shared entry point for the print pipeline (`fallback_office_via_pdf`):
+/// reuses an unchanged Office document's already-converted PDF from the
+/// persistent preview cache so "preview then print" (or "print then reprint")
+/// avoids launching a second Office COM process.
+pub fn get_or_convert_office_pdf(
+    source_path: &Path,
+    kind: DocumentKind,
+    excel_options: ExcelPageOptions,
+) -> Result<PathBuf, String> {
+    let effective_options = if kind == DocumentKind::Excel {
+        excel_options
+    } else {
+        ExcelPageOptions::default()
+    };
+    let prepared = prepare_office_preview(source_path.to_path_buf(), kind, effective_options)?;
+    Ok(PathBuf::from(prepared.pdf_path))
+}
+
 fn prepare_office_preview(
     source_path: PathBuf,
     kind: DocumentKind,
     excel_options: ExcelPageOptions,
 ) -> Result<PreparedDocumentPreview, String> {
-    cleanup_stale_preview_files();
+    PREVIEW_CACHE_CLEANUP_ONCE.get_or_init(cleanup_stale_preview_files);
     let source_path = fs::canonicalize(&source_path)
         .map_err(|error| format!("无法解析 Office 源文件路径: {error}"))?;
     let fingerprint = source_fingerprint(&source_path, excel_options)?;
     let cache_key = (fingerprint.path.clone(), fingerprint.excel_options);
-    let mut cache = office_preview_cache()
-        .lock()
-        .map_err(|_| "Office 预览缓存锁已失效".to_string())?;
 
-    if let Some(cached) = cache.get(&cache_key) {
-        if cached.fingerprint == fingerprint
-            && Path::new(&cached.prepared.pdf_path).is_file()
-            && cached.prepared.page_count > 0
-        {
-            return Ok(cached.prepared.clone());
+    // 1. Fast in-memory hit (lock held only for HashMap lookup).
+    {
+        let cache = office_preview_cache()
+            .lock()
+            .map_err(|_| "Office 预览缓存锁已失效".to_string())?;
+        if let Some(cached) = cache.get(&cache_key) {
+            if cached.fingerprint == fingerprint
+                && Path::new(&cached.prepared.pdf_path).is_file()
+                && cached.prepared.page_count > 0
+            {
+                return Ok(cached.prepared.clone());
+            }
         }
     }
 
-    // Keep the lock through conversion so concurrent requests cannot export the
-    // same Office document or compete for the Office COM automation pipeline.
-    let generated_pdf = convert_office_to_pdf_with_options(&fingerprint.path, kind, excel_options)?;
     let cache_path = preview_cache_path(&fingerprint);
+
+    // 2. Persistent cross-process disk cache hit (survives app restarts).
+    if let Some(disk_hit) = try_load_cached_pdf(&cache_key, &fingerprint, &cache_path) {
+        return Ok(disk_hit);
+    }
+
+    // 3. Serialize actual Office COM conversions without blocking cache readers above.
+    let _convert_guard = office_convert_lock()
+        .lock()
+        .map_err(|_| "Office 转换互斥锁已失效".to_string())?;
+
+    // Double-check after acquiring the conversion lock in case a concurrent request
+    // for the exact same document+options just finished converting.
+    if let Some(disk_hit) = try_load_cached_pdf(&cache_key, &fingerprint, &cache_path) {
+        return Ok(disk_hit);
+    }
+
+    let generated_pdf = convert_office_to_pdf_with_options(&fingerprint.path, kind, excel_options)?;
     move_to_preview_cache(&generated_pdf, &cache_path)?;
     let page_count = match pdf_page_count(&cache_path) {
         Ok(page_count) => page_count,
@@ -142,40 +188,111 @@ fn prepare_office_preview(
         page_count,
     };
 
-    if let Some(previous) = cache.insert(
-        cache_key,
-        CachedOfficePreview {
-            fingerprint,
-            prepared: prepared.clone(),
-        },
-    ) {
-        if previous.prepared.pdf_path != prepared.pdf_path {
-            let _ = fs::remove_file(previous.prepared.pdf_path);
+    if let Ok(mut cache) = office_preview_cache().lock() {
+        if let Some(previous) = cache.insert(
+            cache_key,
+            CachedOfficePreview {
+                fingerprint,
+                prepared: prepared.clone(),
+            },
+        ) {
+            if previous.prepared.pdf_path != prepared.pdf_path {
+                let _ = fs::remove_file(previous.prepared.pdf_path);
+            }
         }
     }
     Ok(prepared)
 }
 
-fn cleanup_stale_preview_files() {
-    let directory = std::env::temp_dir().join("printassist-document-preview-v1");
-    let Ok(entries) = fs::read_dir(directory) else {
-        return;
+fn try_load_cached_pdf(
+    cache_key: &(PathBuf, ExcelPageOptions),
+    fingerprint: &SourceFingerprint,
+    cache_path: &Path,
+) -> Option<PreparedDocumentPreview> {
+    if !cache_path.is_file() {
+        return None;
+    }
+    let page_count = match pdf_page_count(cache_path) {
+        Ok(count) if count > 0 => count,
+        _ => {
+            let _ = fs::remove_file(cache_path);
+            return None;
+        }
     };
+    let prepared = PreparedDocumentPreview {
+        pdf_path: cache_path.to_string_lossy().into_owned(),
+        page_count,
+    };
+    if let Ok(mut cache) = office_preview_cache().lock() {
+        cache.insert(
+            cache_key.clone(),
+            CachedOfficePreview {
+                fingerprint: fingerprint.clone(),
+                prepared: prepared.clone(),
+            },
+        );
+    }
+    Some(prepared)
+}
+
+fn preview_cache_root_dir() -> PathBuf {
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+        let base = PathBuf::from(local_app_data);
+        if !base.as_os_str().is_empty() {
+            return base.join("PrintAssist").join("preview-cache-v2");
+        }
+    }
+    std::env::temp_dir().join("printassist-document-preview-v2")
+}
+
+fn cleanup_stale_preview_files() {
+    // Clean legacy v1 temp folder unconditionally for expired files.
+    let legacy_dir = std::env::temp_dir().join("printassist-document-preview-v1");
+    let _ = fs::remove_dir_all(legacy_dir);
+
+    let root = preview_cache_root_dir();
+    let mut candidates: Vec<(PathBuf, SystemTime, u64)> = Vec::new();
     let now = SystemTime::now();
 
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|value| value.to_str()) != Some("pdf") {
-            continue;
-        }
-        let Ok(modified) = entry.metadata().and_then(|metadata| metadata.modified()) else {
+    for dir in [root.clone(), root.join("pages")] {
+        let Ok(entries) = fs::read_dir(&dir) else {
             continue;
         };
-        if now
-            .duration_since(modified)
-            .is_ok_and(|age| age > PREVIEW_CACHE_TTL)
-        {
-            let _ = fs::remove_file(path);
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let ext = path.extension().and_then(|value| value.to_str());
+            if !matches!(ext, Some("pdf" | "png" | "tmp")) {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            let modified = meta.modified().unwrap_or(UNIX_EPOCH);
+            if ext == Some("tmp")
+                || now
+                    .duration_since(modified)
+                    .is_ok_and(|age| age > PREVIEW_CACHE_TTL)
+            {
+                let _ = fs::remove_file(&path);
+                continue;
+            }
+            candidates.push((path, modified, meta.len()));
+        }
+    }
+
+    let mut total_bytes: u64 = candidates.iter().map(|(_, _, len)| *len).sum();
+    if total_bytes <= PREVIEW_CACHE_MAX_BYTES {
+        return;
+    }
+
+    // Evict oldest files first until under budget.
+    candidates.sort_by_key(|(_, modified, _)| *modified);
+    for (path, _, len) in candidates {
+        if total_bytes <= PREVIEW_CACHE_MAX_BYTES {
+            break;
+        }
+        if fs::remove_file(&path).is_ok() {
+            total_bytes = total_bytes.saturating_sub(len);
         }
     }
 }
@@ -200,13 +317,67 @@ fn source_fingerprint(
     })
 }
 
+/// Deterministic 128-bit FNV-1a/SplitMix64 digest so cache filenames stay
+/// stable across process restarts without external crypto/hash dependencies.
+fn deterministic_digest_128(chunks: &[&[u8]]) -> (u64, u64) {
+    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
+    for chunk in chunks {
+        for &byte in *chunk {
+            h1 ^= u64::from(byte);
+            h1 = h1.wrapping_mul(0x0000_0100_0000_01b3);
+            h2 = h2.wrapping_add(u64::from(byte) ^ 0x9e);
+            h2 = h2.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            h2 ^= h2 >> 29;
+        }
+        // Field separator byte
+        h1 ^= 0xff;
+        h1 = h1.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    (h1, h2)
+}
+
 fn preview_cache_path(fingerprint: &SourceFingerprint) -> PathBuf {
-    let mut hasher = DefaultHasher::new();
-    std::process::id().hash(&mut hasher);
-    fingerprint.hash(&mut hasher);
-    std::env::temp_dir()
-        .join("printassist-document-preview-v1")
-        .join(format!("{:016x}.pdf", hasher.finish()))
+    let path_str = fingerprint.path.to_string_lossy();
+    let size_bytes = fingerprint.size.to_le_bytes();
+    let (secs, nanos) = match fingerprint.modified.duration_since(UNIX_EPOCH) {
+        Ok(duration) => (duration.as_secs(), duration.subsec_nanos()),
+        Err(_) => (0, 0),
+    };
+    let secs_bytes = secs.to_le_bytes();
+    let nanos_bytes = nanos.to_le_bytes();
+    let scale_code: u8 = match fingerprint.excel_options.scale_mode {
+        ExcelScaleMode::Original => 0,
+        ExcelScaleMode::FitSheet => 1,
+        ExcelScaleMode::FitAllColumns => 2,
+        ExcelScaleMode::FitAllRows => 3,
+    };
+    let orient_code: u8 = match fingerprint.excel_options.orientation {
+        ExcelOrientation::Original => 0,
+        ExcelOrientation::Landscape => 1,
+        ExcelOrientation::Portrait => 2,
+    };
+    let option_bytes = [scale_code, orient_code];
+    let (hi, lo) = deterministic_digest_128(&[
+        path_str.as_bytes(),
+        &size_bytes,
+        &secs_bytes,
+        &nanos_bytes,
+        &option_bytes,
+    ]);
+    preview_cache_root_dir().join(format!("{hi:016x}{lo:016x}.pdf"))
+}
+
+fn read_png_ihdr_dimensions(png: &[u8]) -> Option<(u32, u32)> {
+    if png.len() < 24 || !png.starts_with(b"\x89PNG\r\n\x1a\n") || &png[12..16] != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes([png[16], png[17], png[18], png[19]]);
+    let height = u32::from_be_bytes([png[20], png[21], png[22], png[23]]);
+    if width == 0 || height == 0 {
+        return None;
+    }
+    Some((width, height))
 }
 
 fn move_to_preview_cache(generated: &Path, destination: &Path) -> Result<(), String> {
@@ -346,8 +517,17 @@ fn encode_base64(bytes: &[u8]) -> String {
 
 #[cfg(windows)]
 mod winrt_preview {
-    use super::{encode_base64, preview_dimensions, validate_page_number, RenderedPreviewPage};
+    use super::{
+        deterministic_digest_128, encode_base64, preview_cache_root_dir, preview_dimensions,
+        read_png_ihdr_dimensions, validate_page_number, RenderedPreviewPage,
+        PREVIEW_CACHE_CLEANUP_ONCE,
+    };
     use crate::documents::office_com::{absolute_path_text, ComApartment};
+    use std::collections::VecDeque;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{SystemTime, UNIX_EPOCH};
     use windows::{
         core::HSTRING,
         Data::Pdf::{PdfDocument, PdfPage, PdfPageRenderOptions},
@@ -356,6 +536,75 @@ mod winrt_preview {
             Streams::{DataReader, InMemoryRandomAccessStream},
         },
     };
+
+    const PDF_DOC_POOL_CAPACITY: usize = 4;
+
+    #[derive(Clone, PartialEq, Eq)]
+    struct PdfDocPoolKey {
+        path: PathBuf,
+        size: u64,
+        modified: SystemTime,
+    }
+
+    static PDF_DOC_POOL: OnceLock<Mutex<VecDeque<(PdfDocPoolKey, PdfDocument)>>> = OnceLock::new();
+
+    fn pdf_doc_pool() -> &'static Mutex<VecDeque<(PdfDocPoolKey, PdfDocument)>> {
+        PDF_DOC_POOL.get_or_init(|| Mutex::new(VecDeque::with_capacity(PDF_DOC_POOL_CAPACITY)))
+    }
+
+    fn page_bitmap_cache_path(key: &PdfDocPoolKey, page_number: u32, max_edge: u32) -> PathBuf {
+        let path_str = key.path.to_string_lossy();
+        let size_bytes = key.size.to_le_bytes();
+        let (secs, nanos) = match key.modified.duration_since(UNIX_EPOCH) {
+            Ok(duration) => (duration.as_secs(), duration.subsec_nanos()),
+            Err(_) => (0, 0),
+        };
+        let secs_bytes = secs.to_le_bytes();
+        let nanos_bytes = nanos.to_le_bytes();
+        let (hi, lo) = deterministic_digest_128(&[
+            path_str.as_bytes(),
+            &size_bytes,
+            &secs_bytes,
+            &nanos_bytes,
+        ]);
+        preview_cache_root_dir()
+            .join("pages")
+            .join(format!("{hi:016x}{lo:016x}_p{page_number}_e{max_edge}.png"))
+    }
+
+    fn load_or_get_pdf_document(
+        canonical_path: &Path,
+        key: &PdfDocPoolKey,
+    ) -> Result<PdfDocument, String> {
+        if let Ok(mut pool) = pdf_doc_pool().lock() {
+            if let Some(index) = pool.iter().position(|(k, _)| k == key) {
+                let entry = pool.remove(index).expect("entry exists");
+                let doc = entry.1.clone();
+                pool.push_back(entry);
+                return Ok(doc);
+            }
+        }
+
+        let path_text = absolute_path_text(canonical_path)?;
+        let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path_text))
+            .map_err(|error| format!("无法打开预览 PDF: {error}"))?
+            .get()
+            .map_err(|error| format!("等待打开预览 PDF 失败: {error}"))?;
+        let document = PdfDocument::LoadFromFileAsync(&file)
+            .map_err(|error| format!("无法加载预览 PDF: {error}"))?
+            .get()
+            .map_err(|error| format!("等待加载预览 PDF 失败: {error}"))?;
+
+        if let Ok(mut pool) = pdf_doc_pool().lock() {
+            if let Some(index) = pool.iter().position(|(k, _)| k.path == key.path) {
+                pool.remove(index);
+            } else if pool.len() >= PDF_DOC_POOL_CAPACITY {
+                pool.pop_front();
+            }
+            pool.push_back((key.clone(), document.clone()));
+        }
+        Ok(document)
+    }
 
     struct PageGuard(PdfPage);
 
@@ -370,18 +619,33 @@ mod winrt_preview {
         page_number: u32,
         max_edge: u32,
     ) -> Result<RenderedPreviewPage, String> {
-        let _apartment = ComApartment::enter()?;
-        let path = std::fs::canonicalize(path)
+        PREVIEW_CACHE_CLEANUP_ONCE.get_or_init(super::cleanup_stale_preview_files);
+        let canonical = std::fs::canonicalize(path)
             .map_err(|error| format!("无法解析预览 PDF 路径: {error}"))?;
-        let path = absolute_path_text(&path)?;
-        let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path))
-            .map_err(|error| format!("无法打开预览 PDF: {error}"))?
-            .get()
-            .map_err(|error| format!("等待打开预览 PDF 失败: {error}"))?;
-        let document = PdfDocument::LoadFromFileAsync(&file)
-            .map_err(|error| format!("无法加载预览 PDF: {error}"))?
-            .get()
-            .map_err(|error| format!("等待加载预览 PDF 失败: {error}"))?;
+        let meta = fs::metadata(&canonical)
+            .map_err(|error| format!("无法读取预览 PDF 元信息: {error}"))?;
+        let doc_key = PdfDocPoolKey {
+            path: canonical.clone(),
+            size: meta.len(),
+            modified: meta.modified().unwrap_or(UNIX_EPOCH),
+        };
+        let png_cache = page_bitmap_cache_path(&doc_key, page_number, max_edge);
+
+        // 1. Persistent disk PNG bitmap hit: avoids WinRT + PDF load altogether (<2 ms).
+        if let Ok(cached_png) = fs::read(&png_cache) {
+            if let Some((width, height)) = read_png_ihdr_dimensions(&cached_png) {
+                return Ok(RenderedPreviewPage {
+                    page_number,
+                    width,
+                    height,
+                    png_base64: encode_base64(&cached_png),
+                });
+            }
+        }
+
+        // 2. Reuse cached WinRT PdfDocument handle so scrolling 100 pages loads the PDF once.
+        let _apartment = ComApartment::enter()?;
+        let document = load_or_get_pdf_document(&canonical, &doc_key)?;
         let page_count = document
             .PageCount()
             .map_err(|error| format!("无法读取预览 PDF 页数: {error}"))?;
@@ -430,6 +694,18 @@ mod winrt_preview {
         close_result.map_err(|error| format!("关闭预览 PNG 内存流失败: {error}"))?;
         if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
             return Err("WinRT 预览渲染结果不是 PNG 数据".to_string());
+        }
+
+        // Best-effort atomic disk cache write for instant re-opens across sessions.
+        if let Some(parent) = png_cache.parent() {
+            if fs::create_dir_all(parent).is_ok() {
+                let tmp_path =
+                    png_cache.with_extension(format!("tmp-{}-{}", std::process::id(), page_number));
+                if fs::write(&tmp_path, &png).is_ok() {
+                    let _ = fs::rename(&tmp_path, &png_cache);
+                    let _ = fs::remove_file(&tmp_path);
+                }
+            }
         }
 
         Ok(RenderedPreviewPage {
@@ -627,5 +903,29 @@ mod tests {
                 "pngBase64": "AA=="
             })
         );
+    }
+
+    #[test]
+    fn preview_cache_path_is_deterministic_without_process_id_mixing() {
+        let modified = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let fp = SourceFingerprint {
+            path: PathBuf::from("C:\\docs\\quarterly.xlsx"),
+            size: 4096,
+            modified,
+            excel_options: ExcelPageOptions::from_strings("fitAllColumns", "landscape"),
+        };
+        assert_eq!(preview_cache_path(&fp), preview_cache_path(&fp));
+    }
+
+    #[test]
+    fn parses_png_ihdr_width_and_height() {
+        let mut fake_png = Vec::new();
+        fake_png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        fake_png.extend_from_slice(&13_u32.to_be_bytes());
+        fake_png.extend_from_slice(b"IHDR");
+        fake_png.extend_from_slice(&220_u32.to_be_bytes());
+        fake_png.extend_from_slice(&311_u32.to_be_bytes());
+        assert_eq!(read_png_ihdr_dimensions(&fake_png), Some((220, 311)));
+        assert_eq!(read_png_ihdr_dimensions(b"not-a-png"), None);
     }
 }

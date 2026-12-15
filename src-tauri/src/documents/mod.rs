@@ -43,6 +43,27 @@ pub enum PrintSides {
     DuplexShortEdge,
 }
 
+/// Color intent resolved from print settings (`colorMode`).
+///
+/// Mapped onto `DEVMODEW.dmColor` (`DMCOLOR_MONOCHROME` / `DMCOLOR_COLOR`)
+/// and pixel-level grayscale conversion so drivers that ignore `dmColor`
+/// on 32-bit BGRA bitmaps still produce true monochrome output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PrintColorMode {
+    #[default]
+    Monochrome,
+    Color,
+}
+
+impl PrintColorMode {
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "color" => Self::Color,
+            _ => Self::Monochrome,
+        }
+    }
+}
+
 /// Paper-level page scaling mode applied when drawing pages onto the printer DC.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -236,6 +257,13 @@ mod tests {
         assert!(ExcelPageOptions::default().is_original());
         assert!(!ExcelPageOptions::from_strings("fitAllColumns", "original").is_original());
         assert!(!ExcelPageOptions::from_strings("original", "landscape").is_original());
+
+        assert_eq!(PrintColorMode::parse("color"), PrintColorMode::Color);
+        assert_eq!(
+            PrintColorMode::parse("monochrome"),
+            PrintColorMode::Monochrome
+        );
+        assert_eq!(PrintColorMode::parse(""), PrintColorMode::Monochrome);
     }
 
     #[test]

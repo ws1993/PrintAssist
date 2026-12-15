@@ -43,6 +43,27 @@ pub fn list_system_printers_sync() -> Result<Vec<SystemPrinter>, String> {
         .collect())
 }
 
+/// Queries driver capabilities (`DeviceCapabilitiesW`) ONLY for the named target printer,
+/// avoiding multi-second RPC stalls caused by unrelated offline network/SMB printers.
+pub fn find_system_printer_sync(printer_name: &str) -> Result<Option<SystemPrinter>, String> {
+    let target = printer_name.trim();
+    if target.is_empty() {
+        return Ok(None);
+    }
+    let printer_records = enumerate_printer_records()?;
+    let Some(record) = printer_records
+        .into_iter()
+        .find(|candidate| candidate.name.eq_ignore_ascii_case(target))
+    else {
+        return Ok(None);
+    };
+    let default_printer_name = get_default_printer_name().unwrap_or(None);
+    Ok(Some(build_system_printer(
+        record,
+        default_printer_name.as_deref(),
+    )))
+}
+
 fn enumerate_printer_records() -> Result<Vec<PrinterRecord>, String> {
     let mut required_bytes = 0_u32;
     let mut returned_printers = 0_u32;
