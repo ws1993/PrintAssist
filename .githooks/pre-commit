@@ -1,0 +1,47 @@
+#!/bin/sh
+# 提交时校验 Rust 排版，判据与 CI 的 "Rust fmt" 步骤完全一致：
+#   cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+# 仅当本次提交含 src-tauri 下的 .rs 文件时执行，纯前端提交零开销。
+# 注意：cargo fmt 读取的是工作区文件，已格式化但未暂存时同样通过。
+# 紧急绕过：git commit --no-verify（CI 仍会执行同一校验并拦截）。
+set -u
+
+repo_root="$(git rev-parse --show-toplevel 2>/dev/null)"
+if [ -z "$repo_root" ]; then
+  echo "pre-commit: 无法定位仓库根目录，跳过 Rust 排版校验。" >&2
+  exit 0
+fi
+
+# 用 git 自身 pathspec 过滤（* 可跨目录），不依赖 grep 等外部命令。
+staged_rust="$(git diff --cached --name-only --diff-filter=ACMR -- 'src-tauri/*.rs' 2>/dev/null)"
+diff_status=$?
+if [ "$diff_status" -ne 0 ]; then
+  echo "pre-commit: 读取暂存清单失败（退出码 $diff_status），跳过 Rust 排版校验。" >&2
+  exit 0
+fi
+
+if [ -z "$staged_rust" ]; then
+  exit 0
+fi
+
+if ! command -v cargo >/dev/null 2>&1; then
+  echo "pre-commit: 未找到 cargo，跳过 Rust 排版校验。" >&2
+  echo "  请安装 Rust 工具链（版本见 rust-toolchain.toml，含 rustfmt 组件）后重新提交。" >&2
+  exit 0
+fi
+
+if ! command -v rustfmt >/dev/null 2>&1; then
+  echo "pre-commit: 未找到 rustfmt，跳过 Rust 排版校验。" >&2
+  echo "  请执行 rustup component add rustfmt 后重新提交。" >&2
+  exit 0
+fi
+
+echo "pre-commit: 校验 Rust 排版（cargo fmt --check）..."
+if ! cargo fmt --manifest-path "$repo_root/src-tauri/Cargo.toml" -- --check; then
+  echo "" >&2
+  echo "pre-commit: Rust 排版不符合 rustfmt，提交已阻止。" >&2
+  echo "  先执行：cargo fmt --manifest-path src-tauri/Cargo.toml" >&2
+  echo "  紧急绕过：git commit --no-verify（CI 仍会拦截）" >&2
+  exit 1
+fi
+exit 0

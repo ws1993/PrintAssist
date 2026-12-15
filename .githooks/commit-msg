@@ -1,0 +1,6 @@
+#!/bin/sh
+# 提交时校验 CHANGELOG.md 是否随面向用户的代码变更同步更新。
+# 免检类型：重构/文档/运维/测试/样式/chore/docs/refactor/test/ci/style/build，或在提交信息中加 [skip changelog]。
+# 紧急绕过：git commit --no-verify（CI 仍会执行同一校验）。
+repo_root="$(git rev-parse --show-toplevel)"
+exec node "$repo_root/scripts/changelog-policy.mjs" check --staged --message-file "$1"
