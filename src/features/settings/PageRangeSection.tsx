@@ -170,13 +170,19 @@ export function PageRangeSection({
             <div className="preview-prepare-heading">
               <Spin size="small" />
               <Typography.Text strong>
-                {item?.kind === 'pdf' ? '正在准备页面预览' : '正在调用 Office 转换预览 PDF'}
+                {item?.kind === 'pdf'
+                  ? '正在准备页面预览'
+                  : item?.kind === 'markdown'
+                    ? '正在排版 Markdown 并生成分页 PDF'
+                    : '正在调用 Office 转换预览 PDF'}
               </Typography.Text>
             </div>
             <Typography.Text type="secondary" className="preview-prepare-hint">
               {item?.kind === 'pdf'
                 ? '正在解析页数，缩略图会在准备完成后按可视区逐页渲染。'
-                : '首次转换大文件约需 2–10 秒；转换产物与缩略图会自动持久缓存，下次预览或打印直接秒开。'}
+                : item?.kind === 'markdown'
+                  ? '按 A4 版式排版后导出分页 PDF；产物会持久缓存，再次预览或打印直接复用。'
+                  : '首次转换大文件约需 2–10 秒；转换产物与缩略图会自动持久缓存，下次预览或打印直接秒开。'}
             </Typography.Text>
             <div
               className="indeterminate-progress-track"

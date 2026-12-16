@@ -69,17 +69,19 @@ fn office_convert_lock() -> &'static Mutex<()> {
 
 #[tauri::command]
 pub async fn prepare_document_preview(
+    app: tauri::AppHandle,
     path: String,
     excel_options: Option<ExcelPageOptions>,
 ) -> Result<PreparedDocumentPreview, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        prepare_document_preview_blocking(path, excel_options.unwrap_or_default())
+        prepare_document_preview_blocking(Some(&app), path, excel_options.unwrap_or_default())
     })
     .await
     .map_err(|error| format!("准备文档预览任务失败: {error}"))?
 }
 
 fn prepare_document_preview_blocking(
+    app: Option<&tauri::AppHandle>,
     path: String,
     excel_options: ExcelPageOptions,
 ) -> Result<PreparedDocumentPreview, String> {
@@ -101,6 +103,19 @@ fn prepare_document_preview_blocking(
                 ExcelPageOptions::default()
             };
             prepare_office_preview(source_path, kind, effective_options)
+        }
+        DocumentKind::Markdown => {
+            // 同一个 PDF 既供逐页预览，也供实际打印：预览到的分页就是打印的分页。
+            let app = app.ok_or_else(|| "Markdown 分页需要应用运行时上下文".to_string())?;
+            let prepared = crate::documents::markdown_pdf::prepare_markdown_pdf(
+                app,
+                &source_path,
+                &preview_cache_root_dir(),
+            )?;
+            Ok(PreparedDocumentPreview {
+                pdf_path: prepared.pdf_path.to_string_lossy().into_owned(),
+                page_count: prepared.page_count,
+            })
         }
         DocumentKind::Image | DocumentKind::Text | DocumentKind::Unknown => Err(format!(
             "不支持预览此文件格式: {}",
@@ -235,7 +250,7 @@ fn try_load_cached_pdf(
     Some(prepared)
 }
 
-fn preview_cache_root_dir() -> PathBuf {
+pub(crate) fn preview_cache_root_dir() -> PathBuf {
     if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
         let base = PathBuf::from(local_app_data);
         if !base.as_os_str().is_empty() {
@@ -762,9 +777,12 @@ mod tests {
     #[test]
     fn rejects_unsupported_preview_formats_before_io() {
         for path in ["fixture.png", "fixture.txt", "fixture"] {
-            let error =
-                prepare_document_preview_blocking(path.to_string(), ExcelPageOptions::default())
-                    .unwrap_err();
+            let error = prepare_document_preview_blocking(
+                None,
+                path.to_string(),
+                ExcelPageOptions::default(),
+            )
+            .unwrap_err();
             assert!(error.contains("不支持预览此文件格式"), "{error}");
         }
     }

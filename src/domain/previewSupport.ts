@@ -9,13 +9,14 @@ import type { SupportedDocumentKind } from './queueTypes';
  * （`prepare_document_preview_blocking` 的分支）保持一致：前端不允许比后端乐观，
  * 否则会把用户送进一个必然报错的弹窗。
  */
-export type PreviewableKind = 'pdf' | 'word' | 'excel' | 'powerpoint';
+export type PreviewableKind = 'pdf' | 'word' | 'excel' | 'powerpoint' | 'markdown';
 
 const PREVIEWABLE_KINDS: readonly SupportedDocumentKind[] = [
   'pdf',
   'word',
   'excel',
   'powerpoint',
+  'markdown',
 ];
 
 export function isPreviewableKind(

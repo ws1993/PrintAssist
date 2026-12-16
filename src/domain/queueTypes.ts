@@ -14,6 +14,7 @@ export type SupportedDocumentKind =
   | 'pdf'
   | 'image'
   | 'text'
+  | 'markdown'
   | 'word'
   | 'excel'
   | 'powerpoint'

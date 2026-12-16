@@ -158,7 +158,7 @@ export function resolveBatchPageRange(
   request: BatchPageRangeRequest,
 ): BatchPageRangeResolution {
   const isSupported = (item: BatchPageRangeItem) =>
-    ['pdf', 'word', 'excel', 'powerpoint'].includes(item.kind);
+    ['pdf', 'word', 'excel', 'powerpoint', 'markdown'].includes(item.kind);
   const supportedItems = items.filter(isSupported);
   const skipped = items.filter((item) => !isSupported(item)).map((item) => item.fileName);
 

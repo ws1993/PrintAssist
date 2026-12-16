@@ -8,10 +8,15 @@ import type { SupportedDocumentKind } from './queueTypes';
 
 describe('isPreviewableKind', () => {
   it('accepts the PDF-backed kinds the native prepare command supports', () => {
-    const previewable: PreviewableKind[] = ['pdf', 'word', 'excel', 'powerpoint'];
+    const previewable: PreviewableKind[] = ['pdf', 'word', 'excel', 'powerpoint', 'markdown'];
     for (const kind of previewable) {
       expect(isPreviewableKind(kind)).toBe(true);
     }
+  });
+
+  it('treats Markdown as a separately paginated previewable kind', () => {
+    expect(isPreviewableKind('markdown')).toBe(true);
+    expect(previewUnsupportedReason('markdown')).toBeNull();
   });
 
   it('rejects kinds the native prepare command refuses before touching disk', () => {
@@ -28,7 +33,7 @@ describe('isPreviewableKind', () => {
 
 describe('previewUnsupportedReason', () => {
   it('has no reason for previewable kinds', () => {
-    for (const kind of ['pdf', 'word', 'excel', 'powerpoint'] as const) {
+    for (const kind of ['pdf', 'word', 'excel', 'powerpoint', 'markdown'] as const) {
       expect(previewUnsupportedReason(kind)).toBeNull();
     }
   });

@@ -78,7 +78,8 @@ export function useQueueIngest({ items, dispatch }: UseQueueIngestOptions) {
       }
     }
 
-    // 仅 PDF 与文本可在轻量探测阶段直接给出页数（图片入队即为 1 页，Office 需转换预览后得知）。
+    // PDF 与纯文本可在轻量探测阶段直接给出页数（图片入队即为 1 页）。
+    // Markdown 与 Office 一样必须先把文档排成分页 PDF，页数才真实，因此不在这一层探测。
     // 记录已调度 ID 并走 4 并发限流，避免单个探测返回刷新 items 时触发 O(N²) 重复探测风暴。
     const unprobed = items.filter(
       (item) =>

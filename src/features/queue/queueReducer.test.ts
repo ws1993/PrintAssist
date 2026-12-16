@@ -25,6 +25,12 @@ describe('detectDocumentKind', () => {
       expect(detectDocumentKind(path)).toBe('image');
     }
   });
+
+  it('classifies Markdown separately from plain text', () => {
+    expect(detectDocumentKind('notes.md')).toBe('markdown');
+    expect(detectDocumentKind('notes.txt')).toBe('text');
+    expect(detectDocumentKind('server.log')).toBe('text');
+  });
 });
 
 describe('queueReducer', () => {

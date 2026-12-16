@@ -1,3 +1,5 @@
+pub mod markdown;
+pub mod markdown_pdf;
 pub mod office;
 pub mod page_range;
 pub mod pdf_load;
@@ -25,6 +27,7 @@ pub enum DocumentKind {
     Pdf,
     Image,
     Text,
+    Markdown,
     Word,
     Excel,
     PowerPoint,
@@ -201,7 +204,8 @@ pub fn detect_document_kind(path: &Path) -> DocumentKind {
         "pdf" => DocumentKind::Pdf,
         "png" | "jpg" | "jpeg" | "jpe" | "jfif" | "bmp" | "dib" | "tif" | "tiff" | "gif"
         | "webp" | "ico" | "heic" | "heif" | "avif" | "emf" | "wmf" => DocumentKind::Image,
-        "txt" | "log" | "md" => DocumentKind::Text,
+        "md" => DocumentKind::Markdown,
+        "txt" | "log" => DocumentKind::Text,
         "doc" | "docx" => DocumentKind::Word,
         "xls" | "xlsx" => DocumentKind::Excel,
         "ppt" | "pptx" => DocumentKind::PowerPoint,
@@ -213,6 +217,22 @@ pub fn detect_document_kind(path: &Path) -> DocumentKind {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn detects_markdown_separately_from_plain_text() {
+        assert_eq!(
+            format!("{:?}", detect_document_kind(Path::new("C:\\tmp\\notes.md"))),
+            "Markdown"
+        );
+        assert_eq!(
+            detect_document_kind(Path::new("C:\\tmp\\notes.txt")),
+            DocumentKind::Text
+        );
+        assert_eq!(
+            detect_document_kind(Path::new("C:\\tmp\\server.log")),
+            DocumentKind::Text
+        );
+    }
 
     #[test]
     fn detects_common_image_formats() {

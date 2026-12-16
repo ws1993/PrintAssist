@@ -96,7 +96,11 @@ export function QuickPreviewModal({ item, onClose }: QuickPreviewModalProps) {
         <div className="quick-preview-placeholder" aria-live="polite">
           <Spin />
           <Typography.Text type="secondary">
-            {item.kind === 'pdf' ? '正在准备页面预览' : '正在转换预览 PDF'}
+            {item.kind === 'pdf'
+              ? '正在准备页面预览'
+              : item.kind === 'markdown'
+                ? '正在排版 Markdown 并生成分页 PDF'
+                : '正在转换预览 PDF'}
           </Typography.Text>
         </div>
       )}

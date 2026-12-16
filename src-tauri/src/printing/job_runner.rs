@@ -14,6 +14,7 @@ use crate::documents::{
 use crate::printers;
 
 pub(crate) fn print_single_item_with_printer(
+    app: &tauri::AppHandle,
     item: PrintQueueItemPayload,
     cached_printer: Option<&SystemPrinter>,
 ) -> PrintBatchResultItem {
@@ -50,11 +51,11 @@ pub(crate) fn print_single_item_with_printer(
     }
 
     #[cfg(windows)]
-    let print_result = print_item_windows(&item, path, kind, custom_range, &target_printer);
+    let print_result = print_item_windows(app, &item, path, kind, custom_range, &target_printer);
 
     #[cfg(not(windows))]
     let print_result: Result<(), String> = {
-        let _ = (path, kind, custom_range, &target_printer);
+        let _ = (app, path, kind, custom_range, &target_printer);
         Err("当前平台不支持打印".to_string())
     };
 
@@ -87,6 +88,7 @@ fn resolve_print_sides(sides_mode: &str, flip_mode: &str) -> PrintSides {
 /// Shell `printto` / staged PDF handlers may open files asynchronously.
 #[cfg(windows)]
 fn print_item_windows(
+    app: &tauri::AppHandle,
     item: &PrintQueueItemPayload,
     path: &Path,
     kind: DocumentKind,
@@ -272,6 +274,35 @@ fn print_item_windows(
                 ),
                 None => print_file_to_printer(path, printer, copies),
             }
+        }
+
+        DocumentKind::Markdown => {
+            // Markdown 没有「系统关联程序替我分页」这回事：先排成 PDF，再打印这份 PDF，
+            // 于是预览与打印共用同一份分页结果。转换失败就明确失败，绝不回退到关联程序。
+            let prepared = crate::documents::markdown_pdf::prepare_markdown_pdf(
+                app,
+                path,
+                &crate::documents::preview::preview_cache_root_dir(),
+            )?;
+            let selected_pages = if custom_range {
+                Some(parse_page_range_expression(
+                    &item.settings.page_range_expression,
+                    Some(prepared.page_count),
+                )?)
+            } else {
+                None
+            };
+            print_pdf_preserving_orientation(
+                &prepared.pdf_path,
+                printer,
+                copies,
+                sides,
+                color_mode,
+                paper_source,
+                scale_mode,
+                false,
+                selected_pages.as_deref(),
+            )
         }
 
         DocumentKind::Unknown => Err("不支持的文件类型".to_string()),

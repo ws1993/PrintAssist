@@ -18,13 +18,13 @@ export function useBatchPageRange({ items, dispatch }: UseBatchPageRangeOptions)
   const handleApplyBatchPageRange = async (ids: string[], request: BatchPageRangeRequest) => {
     const targetItems = items.filter((item) => ids.includes(item.id));
     const supportedItems = targetItems.filter((item) =>
-      ['pdf', 'word', 'excel', 'powerpoint'].includes(item.kind),
+      ['pdf', 'word', 'excel', 'powerpoint', 'markdown'].includes(item.kind),
     );
     const needsPageCount = request.mode !== 'all';
     const pageCounts = new Map<string, number>();
     const unsupportedRanges = new Set<string>();
     const skippedNames = targetItems
-      .filter((item) => !['pdf', 'word', 'excel', 'powerpoint'].includes(item.kind))
+      .filter((item) => !['pdf', 'word', 'excel', 'powerpoint', 'markdown'].includes(item.kind))
       .map((item) => item.fileName);
 
     try {

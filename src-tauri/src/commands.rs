@@ -315,11 +315,13 @@ pub async fn run_print_batch(
         // 同一批次内对相同目标打印机只查询一次驱动能力，避免在多文件连打时重复触发 Win32 RPC。
         let printer_cache: Arc<Mutex<HashMap<String, SystemPrinter>>> =
             Arc::new(Mutex::new(HashMap::new()));
+        // Markdown 需要应用上下文来创建隐藏排版窗口，因此执行器持有一份句柄副本。
+        let render_handle = app.clone();
         drive_batch(
             request.items,
             control,
             DEFAULT_ITEM_TIMEOUT,
-            move |item| execute_print_item(item, &printer_cache),
+            move |item| execute_print_item(&render_handle, item, &printer_cache),
             move |event| {
                 let _ = app.emit("print-batch-progress", progress_event(event));
             },
@@ -375,6 +377,7 @@ fn with_active_batch(action: impl FnOnce(&BatchControl)) -> Result<(), String> {
 
 /// 把单份打印机适配成调度器需要的 `Result` 约定，并在同批次内复用已校验的打印机快照。
 fn execute_print_item(
+    app: &tauri::AppHandle,
     item: PrintQueueItemPayload,
     printer_cache: &Mutex<HashMap<String, SystemPrinter>>,
 ) -> Result<(), String> {
@@ -395,7 +398,7 @@ fn execute_print_item(
             _ => None,
         },
     };
-    let outcome = print_single_item_with_printer(item, printer.as_ref());
+    let outcome = print_single_item_with_printer(app, item, printer.as_ref());
     match outcome.status.as_str() {
         "succeeded" => Ok(()),
         _ => Err(outcome.message.unwrap_or_else(|| "打印失败".to_string())),
@@ -761,7 +764,8 @@ pub async fn probe_document_info(path: String) -> Result<DocumentProbeResult, St
 
         // 3. Plain text files: stream byte chunks up to 16 MB so large .log files
         // never trigger multi-hundred-MB UTF-8 allocations on queue entry.
-        if matches!(ext.as_str(), "txt" | "log" | "md") {
+        // `.md` 故意不在此列：它的页数来自真实分页 PDF，由预览准备阶段给出。
+        if matches!(ext.as_str(), "txt" | "log") {
             if let Ok(pages) = estimate_text_file_pages(p) {
                 return Ok(DocumentProbeResult {
                     page_count: Some(pages),

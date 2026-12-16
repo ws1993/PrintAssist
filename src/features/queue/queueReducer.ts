@@ -63,7 +63,7 @@ const SUPPORTED_EXTENSIONS: Record<string, SupportedDocumentKind> = {
   wmf: 'image',
   txt: 'text',
   log: 'text',
-  md: 'text',
+  md: 'markdown',
   doc: 'word',
   docx: 'word',
   xls: 'excel',

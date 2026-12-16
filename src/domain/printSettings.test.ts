@@ -14,6 +14,7 @@ import {
   resolvePaperSourceChoiceCode,
   sanitizeSettingsForPrinter,
   supportsExcelPageOptions,
+  supportsDuplexForKind,
   supportsPptLayout,
   type PrintSettings,
 } from './printSettings';
@@ -313,6 +314,21 @@ describe('页面缩放与 Excel 排版', () => {
       expect(supportsPptLayout(kind)).toBe(false);
     }
     expect(supportsPptLayout(undefined)).toBe(false);
+  });
+
+  it('Markdown 走 PDF 链路，能力不再受「关联程序」限制', () => {
+    // 与纯文本不同：Markdown 由应用排版成 PDF，双面、纸盒与页面缩放都应可用。
+    expect(supportsDuplexForKind('markdown')).toBe(true);
+    expect(
+      resolvePaperSourceAvailability({
+        printer: printerFixture,
+        kind: 'markdown',
+      }).enabled,
+    ).toBe(true);
+    expect(resolvePageScaleAvailability('markdown').enabled).toBe(true);
+    // 纯文本必须保持原来的限制。
+    expect(supportsDuplexForKind('text')).toBe(false);
+    expect(resolvePageScaleAvailability('text').enabled).toBe(false);
   });
 
   it('PPT 版面文案与单文件覆盖合并', () => {

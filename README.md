@@ -160,7 +160,8 @@
 | **Excel** | `.xls` `.xlsx` | ✅ | 支持工作表源级缩放（所有列一页/整表一页/所有行一页）与方向覆盖；转换产物跨进程持久缓存，预览后再打印直接秒级复用 |
 | **PowerPoint** | `.ppt` `.pptx` | ✅ | 支持每页 1 张或每页 2 张讲义拼版（客户端流式双格拼版，纸张统计自动折算）；转换产物跨进程持久缓存并供打印复用 |
 | **图片** | `.png` `.jpg` `.jpeg` `.jpe` `.jfif` `.bmp` `.dib` `.tif` `.tiff` `.gif` `.webp` `.ico` `.heic` `.heif` `.avif` `.emf` `.wmf` | ❌ | 原生 GDI 位图打印，保持源方向并按比例铺满纸张（HEIC/AVIF 等依赖系统编解码器）；不产出分页结果，暂不走 PDF 预览通道 |
-| **文本** | `.txt` `.log` `.md` | ❌ | 通过系统关联程序 `printto` 排版打印，客户端无法预知真实分页，避免预览与实际打印不一致 |
+| **文本** | `.txt` `.log` | ❌ | 通过系统关联程序 `printto` 排版打印，客户端无法预知真实分页，避免预览与实际打印不一致 |
+| **Markdown** | `.md` | ✅ | 应用内按 A4 版式排版成分页 PDF，预览与打印共用同一份产物，因此预览到的分页就是打印的分页；原始 HTML 按文本显示、图片只显示替代文字，不执行脚本也不联网取图 |
 
 <details>
 <summary><b>展开查看：完整功能模块清单</b></summary>
@@ -192,9 +193,9 @@
 > [!NOTE]
 > 以下为当前版本的已知边界与行为约定，使用前请留意：
 
-1. **自定义页码范围**：PDF 与转成 PDF 后的 Office 文档直接在进程内按选定的物理页码流式光栅化打印（无需重写临时切片 PDF）；图片与文本不支持自定义页码。
+1. **自定义页码范围**：PDF、转成 PDF 后的 Office 文档与 Markdown 直接在进程内按选定的物理页码流式光栅化打印（无需重写临时切片 PDF）；图片与纯文本不支持自定义页码。
 2. **能力强校验**：颜色、双面与纸张来源在执行前按打印机实测能力校验，不支持时直接阻止，不静默降级。
-3. **文本文件限制**：文本由系统关联程序打印，客户端无法控制单双面与色彩，队列中标注为“单面（类型限制）”。
+3. **纯文本限制**：`.txt` / `.log` 由系统关联程序打印，客户端无法控制单双面与色彩，队列中标注为“单面（类型限制）”。Markdown 不走关联程序：它由应用排版成 PDF 后打印，因此双面、纸盒与页面缩放都按 PDF 能力下发。
 4. **Windows 11 右键菜单**：暂未实现 Win11 现代一级右键菜单，安装后提供经典“显示更多选项”右键菜单与“发送到”。
 5. **应用更新方式**：读取 GitHub Release 并下载 NSIS 安装包，启动安装程序后退出应用；签名静默安装可在配置 CI 签名密钥后升级。
 6. **Office 依赖**：Word / Excel / PowerPoint 打印依赖本机桌面版 Office；仅有关联程序时能力不完整并会提示确认，自定义页码必须能够成功转为 PDF。
@@ -239,8 +240,9 @@ npm run tauri:build
 <br />
 
 - **图片**：`src-tauri/src/documents/image_print.rs` 已能解码为 BGRA 像素，新增一个 `render_image_preview` 命令直接输出 PNG（不经过 PDF），前端把 `kind === 'image'` 接入 `usePageImageLoader` 即可，页码恒为 1。
-- **文本**：需要先按固定字体与页边距做一次排版估算（或调用系统「打印到 PDF」生成真实分页），再喂给现有 PDF 渲染通道；只有「打印到 PDF」方案能与实际打印完全一致。
-- 两条路径都需要同步放开 `src-tauri/src/documents/preview.rs` 的 `DocumentKind::Image | Text` 分支，并更新 `src/domain/previewSupport.ts` 的判定。
+- **纯文本**：需要先按固定字体与页边距做一次排版估算（或调用系统「打印到 PDF」生成真实分页），再喂给现有 PDF 渲染通道；只有「打印到 PDF」方案能与实际打印完全一致。
+- **Markdown（已实现，可作参照）**：`documents/markdown.rs` 负责排版成 HTML，`documents/markdown_pdf.rs` 用隐藏窗口把它导出 PDF 并按源文件指纹 + 转换器版本缓存；预览与打印都消费同一份 PDF。改动排版模板时同步递增 `CONVERTER_VERSION`，旧缓存即整体失效。
+- 上述路径都需要同步放开 `src-tauri/src/documents/preview.rs` 的对应 `DocumentKind` 分支，并更新 `src/domain/previewSupport.ts` 的判定。
 
 </details>
 

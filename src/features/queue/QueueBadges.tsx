@@ -77,6 +77,9 @@ export function getKindInfo(kind: QueueItem['kind']) {
       return { className: 'file-type-img', text: 'IMG' };
     case 'text':
       return { className: 'file-type-txt', text: 'TXT' };
+    // Markdown 与纯文本共用中性徽章配色，只用文案区分类型。
+    case 'markdown':
+      return { className: 'file-type-txt', text: 'MD' };
     default:
       return { className: 'file-type-txt', text: 'FILE' };
   }
