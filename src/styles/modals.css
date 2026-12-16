@@ -724,10 +724,17 @@
   pointer-events: none;
 }
 
+/*
+ * 降级动效只作用于项目自身元素。
+ * antd 浮层（Popconfirm/Tooltip/Select 等）依赖自身动效状态机完成定位测量：
+ * 入场动画被外部强行压缩后，rc-trigger 量到的是入场起始帧尺寸（0×0），
+ * 会把弹层判定为不可见并放弃对齐，导致弹层一直停在 -1000vw/-1000vh 隐藏位。
+ * antd 的动效改由 ConfigProvider 的 token.motion 关闭（见 src/App.tsx）。
+ */
 @media (prefers-reduced-motion: reduce) {
-  *:not(.spin):not(.spin-once),
-  *::before,
-  *::after {
+  body *:not([class*='ant-']):not(.spin):not(.spin-once),
+  body *:not([class*='ant-'])::before,
+  body *:not([class*='ant-'])::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

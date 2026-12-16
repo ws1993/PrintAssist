@@ -5,6 +5,7 @@ import { useReducer, useState } from 'react';
 import { useAppUpdate } from './app/useAppUpdate';
 import { useBatchPageRange } from './app/useBatchPageRange';
 import { createInitialQueueState, usePersistedSettings } from './app/usePersistedSettings';
+import { usePrefersReducedMotion } from './app/usePrefersReducedMotion';
 import { usePrintExecution } from './app/usePrintExecution';
 import { usePrinterSelection } from './app/usePrinterSelection';
 import { useQueueIngest } from './app/useQueueIngest';
@@ -22,11 +23,16 @@ import { UpdateModal } from './features/update/UpdateModal';
 import { AboutModal } from './features/about/AboutModal';
 
 export function App() {
+  // 系统开启「减少动画」时关闭 antd 自身动效：这是 antd 支持的降级入口，
+  // 不会破坏浮层定位（用 CSS 压缩 antd 动画会让弹层停在入场起始帧而无法定位）。
+  const prefersReducedMotion = usePrefersReducedMotion();
+
   return (
     <ConfigProvider
       locale={zhCN}
       theme={{
         token: {
+          motion: !prefersReducedMotion,
           colorPrimary: '#1e5eff',
           colorText: '#0f172a',
           colorBorder: '#e2e8f0',
