@@ -9,13 +9,15 @@
 
 use std::path::PathBuf;
 
-// `Path` 只出现在下面两个被 cfg 关掉的桩函数签名里：真实应用构建（windows 且非
+// `Path` 只出现在下面被 cfg 关掉的桩函数签名里：真实应用构建（windows 且非
 // test）走 `windows_export` 实现，用不到它，因此按 cfg 条件导入，避免未使用告警。
 #[cfg(any(test, not(windows)))]
 use std::path::Path;
 
 /// 转换器版本。排版模板或导出策略变了就要改这里，让旧缓存整体失效。
 pub const CONVERTER_VERSION: &str = "markdown-pdf-v1";
+/// 纯文本分页导出的转换器版本；与 Markdown 各自独立失效。
+pub const TEXT_CONVERTER_VERSION: &str = "text-pdf-v1";
 
 /// 导出结果：PDF 路径 + 真实页数。
 pub struct MarkdownPdf {
@@ -26,7 +28,7 @@ pub struct MarkdownPdf {
 // 这个模块直接链接 WebView2 的 `WebView2Loader`，只有真实运行的应用进程才具备
 // 匹配的运行时；测试进程不该被迫加载它，因此测试构建改用下面的桩实现。
 #[cfg(all(windows, not(test)))]
-pub use windows_export::prepare_markdown_pdf;
+pub use windows_export::{prepare_markdown_pdf, prepare_plain_text_pdf};
 
 #[cfg(all(windows, test))]
 pub fn prepare_markdown_pdf(
@@ -37,6 +39,15 @@ pub fn prepare_markdown_pdf(
     Err("Markdown 分页导出需要真实应用运行时，单元测试环境不提供".to_string())
 }
 
+#[cfg(all(windows, test))]
+pub fn prepare_plain_text_pdf(
+    _app: &tauri::AppHandle,
+    _source_path: &Path,
+    _cache_root: &Path,
+) -> Result<MarkdownPdf, String> {
+    Err("文本分页导出需要真实应用运行时，单元测试环境不提供".to_string())
+}
+
 #[cfg(not(windows))]
 pub fn prepare_markdown_pdf(
     _app: &tauri::AppHandle,
@@ -44,6 +55,15 @@ pub fn prepare_markdown_pdf(
     _cache_root: &Path,
 ) -> Result<MarkdownPdf, String> {
     Err("当前平台不支持 Markdown 分页导出".to_string())
+}
+
+#[cfg(not(windows))]
+pub fn prepare_plain_text_pdf(
+    _app: &tauri::AppHandle,
+    _source_path: &Path,
+    _cache_root: &Path,
+) -> Result<MarkdownPdf, String> {
+    Err("当前平台不支持文本分页导出".to_string())
 }
 
 #[cfg(all(windows, not(test)))]
@@ -59,12 +79,41 @@ mod windows_export {
     use webview2_com::PrintToPdfCompletedHandler;
     use windows::core::{Interface, HSTRING, PCWSTR};
 
-    use super::{MarkdownPdf, CONVERTER_VERSION};
-    use crate::documents::markdown::render_document_html;
+    use super::{MarkdownPdf, CONVERTER_VERSION, TEXT_CONVERTER_VERSION};
+    use crate::documents::markdown::{render_document_html, render_plain_text_html};
 
     /// 页面加载与打印导出的等待上限：给慢机器留余量，但绝不无限等。
     const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
     const PRINT_TIMEOUT: Duration = Duration::from_secs(60);
+
+    /// 不同文档来源的排版与缓存参数；颜色设置最终由同一条 PDF 打印链路施加。
+    #[derive(Clone, Copy)]
+    struct SourceSpec {
+        label: &'static str,
+        default_title: &'static str,
+        cache_prefix: &'static str,
+        temp_prefix: &'static str,
+        converter_version: &'static str,
+        render_html: fn(&str, &str) -> String,
+    }
+
+    const MARKDOWN_SPEC: SourceSpec = SourceSpec {
+        label: "Markdown",
+        default_title: "Markdown 文档",
+        cache_prefix: "md",
+        temp_prefix: "printassist-md",
+        converter_version: CONVERTER_VERSION,
+        render_html: render_document_html,
+    };
+
+    const PLAIN_TEXT_SPEC: SourceSpec = SourceSpec {
+        label: "文本",
+        default_title: "文本文件",
+        cache_prefix: "txt",
+        temp_prefix: "printassist-txt",
+        converter_version: TEXT_CONVERTER_VERSION,
+        render_html: render_plain_text_html,
+    };
 
     /// 把一份 Markdown 排成分页 PDF，命中缓存则直接复用。
     pub fn prepare_markdown_pdf(
@@ -72,11 +121,29 @@ mod windows_export {
         source_path: &Path,
         cache_root: &Path,
     ) -> Result<MarkdownPdf, String> {
+        prepare_source_pdf(app, source_path, cache_root, MARKDOWN_SPEC)
+    }
+
+    /// 把一份纯文本排成分页 PDF，命中缓存则直接复用。
+    pub fn prepare_plain_text_pdf(
+        app: &tauri::AppHandle,
+        source_path: &Path,
+        cache_root: &Path,
+    ) -> Result<MarkdownPdf, String> {
+        prepare_source_pdf(app, source_path, cache_root, PLAIN_TEXT_SPEC)
+    }
+
+    fn prepare_source_pdf(
+        app: &tauri::AppHandle,
+        source_path: &Path,
+        cache_root: &Path,
+        spec: SourceSpec,
+    ) -> Result<MarkdownPdf, String> {
         if !source_path.is_file() {
             return Err(format!("文件不存在：{}", source_path.display()));
         }
 
-        let cache_path = markdown_cache_path(source_path, cache_root)?;
+        let cache_path = source_cache_path(source_path, cache_root, spec)?;
         if cache_path.is_file() {
             if let Ok(page_count) = crate::documents::pdf_load::count_pdf_pages(&cache_path) {
                 if page_count.pages > 0 {
@@ -91,27 +158,27 @@ mod windows_export {
         }
 
         let source = std::fs::read_to_string(source_path)
-            .map_err(|error| format!("无法读取 Markdown 文件：{error}"))?;
+            .map_err(|error| format!("无法读取{}源文件：{error}", spec.label))?;
         let title = source_path
             .file_stem()
             .and_then(|stem| stem.to_str())
-            .unwrap_or("Markdown 文档");
-        let html = render_document_html(&source, title);
+            .unwrap_or(spec.default_title);
+        let html = (spec.render_html)(&source, title);
 
-        let html_path = temporary_html_path(source_path);
+        let html_path = temporary_html_path(source_path, spec.temp_prefix);
         std::fs::write(&html_path, html.as_bytes())
-            .map_err(|error| format!("无法写入 Markdown 临时页面：{error}"))?;
+            .map_err(|error| format!("无法写入{}临时页面：{error}", spec.label))?;
 
-        let export_result = export_html_to_pdf(app, &html_path, &cache_path);
+        let export_result = export_html_to_pdf(app, &html_path, &cache_path, spec.label);
         let _ = std::fs::remove_file(&html_path);
         export_result?;
 
         let page_count = crate::documents::pdf_load::count_pdf_pages(&cache_path)
-            .map_err(|error| format!("Markdown 分页 PDF 无效：{error}"))?
+            .map_err(|error| format!("{}分页 PDF 无效：{error}", spec.label))?
             .pages;
         if page_count == 0 {
             let _ = std::fs::remove_file(&cache_path);
-            return Err("Markdown 分页结果不包含任何页面".to_string());
+            return Err(format!("{}分页结果不包含任何页面", spec.label));
         }
 
         Ok(MarkdownPdf {
@@ -120,13 +187,17 @@ mod windows_export {
         })
     }
 
-    /// 缓存文件名：源文件指纹 + 转换器版本，版本升级后自动作废旧产物。
-    fn markdown_cache_path(source_path: &Path, cache_root: &Path) -> Result<PathBuf, String> {
+    /// 缓存文件名：来源类型 + 源文件指纹 + 转换器版本，版本升级后自动作废旧产物。
+    fn source_cache_path(
+        source_path: &Path,
+        cache_root: &Path,
+        spec: SourceSpec,
+    ) -> Result<PathBuf, String> {
         let canonical = source_path
             .canonicalize()
-            .map_err(|error| format!("无法解析 Markdown 源文件路径：{error}"))?;
+            .map_err(|error| format!("无法解析{}源文件路径：{error}", spec.label))?;
         let metadata = std::fs::metadata(&canonical)
-            .map_err(|error| format!("无法读取 Markdown 源文件信息：{error}"))?;
+            .map_err(|error| format!("无法读取{}源文件信息：{error}", spec.label))?;
         let modified = metadata
             .modified()
             .ok()
@@ -143,9 +214,9 @@ mod windows_export {
             &size_bytes,
             &secs_bytes,
             &nanos_bytes,
-            CONVERTER_VERSION.as_bytes(),
+            spec.converter_version.as_bytes(),
         ]);
-        Ok(cache_root.join(format!("md{digest:016x}.pdf")))
+        Ok(cache_root.join(format!("{}{digest:016x}.pdf", spec.cache_prefix)))
     }
 
     /// 与 `preview.rs` 同源的轻量双 64 位摘要，只用于稳定文件命名。
@@ -162,7 +233,7 @@ mod windows_export {
         hash
     }
 
-    fn temporary_html_path(source_path: &Path) -> PathBuf {
+    fn temporary_html_path(source_path: &Path, prefix: &str) -> PathBuf {
         static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let stem: String = source_path
@@ -179,7 +250,7 @@ mod windows_export {
             format!("-{stem}")
         };
         std::env::temp_dir().join(format!(
-            "printassist-md-{}-{sequence}{suffix}.html",
+            "{prefix}-{}-{sequence}{suffix}.html",
             std::process::id()
         ))
     }
@@ -189,11 +260,12 @@ mod windows_export {
         app: &tauri::AppHandle,
         html_path: &Path,
         output_pdf: &Path,
+        source_label: &str,
     ) -> Result<(), String> {
         let url = tauri::Url::from_file_path(html_path)
-            .map_err(|_| "无法为 Markdown 临时页面构造本地地址".to_string())?;
+            .map_err(|_| format!("无法为{source_label}临时页面构造本地地址"))?;
 
-        let label = format!(
+        let window_label = format!(
             "md-render-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -203,8 +275,8 @@ mod windows_export {
         );
 
         let (loaded_tx, loaded_rx) = mpsc::channel::<()>();
-        let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
-            .title("Markdown 分页")
+        let window = WebviewWindowBuilder::new(app, &window_label, WebviewUrl::External(url))
+            .title(format!("{source_label}分页"))
             .visible(false)
             .skip_taskbar(true)
             .focused(false)
@@ -214,13 +286,13 @@ mod windows_export {
                 }
             })
             .build()
-            .map_err(|error| format!("无法创建 Markdown 排版窗口：{error}"))?;
+            .map_err(|error| format!("无法创建{source_label}排版窗口：{error}"))?;
 
         let load_outcome = loaded_rx.recv_timeout(LOAD_TIMEOUT);
         if load_outcome.is_err() {
             close_window(&window);
             return Err(format!(
-                "Markdown 排版页加载超时（{} 秒）",
+                "{source_label}排版页加载超时（{} 秒）",
                 LOAD_TIMEOUT.as_secs()
             ));
         }
@@ -228,7 +300,6 @@ mod windows_export {
         let output_text = output_pdf.to_string_lossy().to_string();
         let (print_tx, print_rx) = mpsc::channel::<Result<(), String>>();
         let print_tx_ready = print_tx.clone();
-
         window
             .with_webview(move |webview| {
                 let controller = webview.controller();
@@ -305,7 +376,7 @@ mod windows_export {
             })
             .map_err(|error| {
                 close_window(&window);
-                format!("无法在 Markdown 排版窗口上执行导出：{error}")
+                format!("无法在{source_label}排版窗口上执行导出：{error}")
             })?;
 
         let print_outcome = print_rx.recv_timeout(PRINT_TIMEOUT);
@@ -315,18 +386,18 @@ mod windows_export {
             Ok(result) => result?,
             Err(_) => {
                 return Err(format!(
-                    "Markdown PDF 导出超时（{} 秒）",
+                    "{source_label} PDF 导出超时（{} 秒）",
                     PRINT_TIMEOUT.as_secs()
                 ))
             }
         }
 
         let size = std::fs::metadata(output_pdf)
-            .map_err(|error| format!("Markdown 导出的 PDF 不存在：{error}"))?
+            .map_err(|error| format!("{source_label}导出的 PDF 不存在：{error}"))?
             .len();
         if size < 1024 {
             let _ = std::fs::remove_file(output_pdf);
-            return Err("Markdown 导出的 PDF 内容不完整".to_string());
+            return Err(format!("{source_label}导出的 PDF 内容不完整"));
         }
         Ok(())
     }

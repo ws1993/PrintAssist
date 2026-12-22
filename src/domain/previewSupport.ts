@@ -38,7 +38,7 @@ export function previewUnsupportedReason(
     case 'image':
       return '图片暂不支持页面预览：预览渲染通道只接收 PDF，图片打印走原生 GDI 位图路径，不产出可预览的分页结果。';
     case 'text':
-      return '文本暂不支持页面预览：文本交给系统关联程序排版打印，客户端无法预知真实分页，预览会与实际打印不一致。';
+      return '文本暂不支持页面预览：打印时由应用排版成分页 PDF，当前未提供逐页预览。';
     default:
       return '该文件类型无法识别，暂不支持页面预览。';
   }

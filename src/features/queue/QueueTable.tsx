@@ -105,8 +105,8 @@ export function QueueTable({
 
   const handleQuickToggleColor = (item: QueueItem) => {
     if (isPrinting) return;
-    if (item.kind === 'text' || item.kind === 'unknown') {
-      message.info('文本文件由系统关联程序打印，无法强制切换色彩模式');
+    if (item.kind === 'unknown') {
+      message.info('未知类型的文件无法打印');
       return;
     }
     const resolved = mergePrintSettings(globalSettings, item.override);
@@ -188,7 +188,7 @@ export function QueueTable({
             {items.map((item, index) => {
               const isSelected = validSelectedIds.has(item.id);
               const resolved = mergePrintSettings(globalSettings, item.override);
-              const isColorLocked = item.kind === 'text' || item.kind === 'unknown';
+              const isColorLocked = item.kind === 'unknown';
               const isColorOverridden = item.override.colorMode !== undefined && !isColorLocked;
               const isSidesOverridden = item.override.sidesMode !== undefined;
               const isRangeOverridden = item.override.pageRange !== undefined;
@@ -360,7 +360,7 @@ export function QueueTable({
                         onClick={() => handleQuickToggleColor(item)}
                         title={
                           isColorLocked
-                            ? '文本由关联程序打印，无法强制切换色彩'
+                            ? '未知类型的文件无法打印'
                             : '点击直接切换黑白 / 彩色'
                         }
                       >
@@ -372,7 +372,7 @@ export function QueueTable({
                         ) : (
                           <>
                             <CircleDot size={11} />
-                            <span>{isColorLocked ? '随关联程序' : '黑白'}</span>
+                            <span>{isColorLocked ? '不可用' : '黑白'}</span>
                           </>
                         )}
                       </span>

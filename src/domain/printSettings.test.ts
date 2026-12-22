@@ -195,13 +195,16 @@ describe('纸盒', () => {
     ).toBe(258);
   });
 
-  it('文本文件不能指定纸盒', () => {
+  it('纯文本走 PDF 链路后可指定纸盒，未识别类型不可', () => {
     expect(
       resolvePaperSourceAvailability({ printer: printerFixture, kind: 'text' }).enabled,
-    ).toBe(false);
+    ).toBe(true);
     expect(
       resolvePaperSourceAvailability({ printer: printerFixture, kind: 'pdf' }).enabled,
     ).toBe(true);
+    expect(
+      resolvePaperSourceAvailability({ printer: printerFixture, kind: 'unknown' }).enabled,
+    ).toBe(false);
   });
 
   it('驱动未上报时不可用', () => {
@@ -290,11 +293,11 @@ describe('页面缩放与 Excel 排版', () => {
     expect(mergePrintSettings(globalSettings, {}).pageScaleMode).toBe('fit');
   });
 
-  it('图片与文本禁用页面缩放，PDF 与 Office 可用', () => {
-    for (const kind of ['pdf', 'word', 'excel', 'powerpoint']) {
+  it('图片与未识别类型禁用页面缩放，PDF、Office、Markdown 与纯文本可用', () => {
+    for (const kind of ['pdf', 'word', 'excel', 'powerpoint', 'markdown', 'text']) {
       expect(resolvePageScaleAvailability(kind).enabled).toBe(true);
     }
-    for (const kind of ['image', 'text', 'unknown']) {
+    for (const kind of ['image', 'unknown']) {
       const availability = resolvePageScaleAvailability(kind);
       expect(availability.enabled).toBe(false);
       expect(availability.reason).toBeTruthy();
@@ -316,19 +319,18 @@ describe('页面缩放与 Excel 排版', () => {
     expect(supportsPptLayout(undefined)).toBe(false);
   });
 
-  it('Markdown 走 PDF 链路，能力不再受「关联程序」限制', () => {
-    // 与纯文本不同：Markdown 由应用排版成 PDF，双面、纸盒与页面缩放都应可用。
-    expect(supportsDuplexForKind('markdown')).toBe(true);
-    expect(
-      resolvePaperSourceAvailability({
-        printer: printerFixture,
-        kind: 'markdown',
-      }).enabled,
-    ).toBe(true);
-    expect(resolvePageScaleAvailability('markdown').enabled).toBe(true);
-    // 纯文本必须保持原来的限制。
-    expect(supportsDuplexForKind('text')).toBe(false);
-    expect(resolvePageScaleAvailability('text').enabled).toBe(false);
+  it('Markdown 与纯文本走 PDF 链路，能力不再受「关联程序」限制', () => {
+    for (const kind of ['markdown', 'text']) {
+      expect(supportsDuplexForKind(kind)).toBe(true);
+      expect(
+        resolvePaperSourceAvailability({
+          printer: printerFixture,
+          kind,
+        }).enabled,
+      ).toBe(true);
+      expect(resolvePageScaleAvailability(kind).enabled).toBe(true);
+    }
+    expect(supportsDuplexForKind('unknown')).toBe(false);
   });
 
   it('PPT 版面文案与单文件覆盖合并', () => {

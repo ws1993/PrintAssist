@@ -105,13 +105,13 @@ export function useFileSettingsDraft({
     }
   }, [pageRangeSupported]);
 
-  // 双面可用性 = 打印机能力 且 文件类型能真正下发双面（文本文件走关联程序，不能）
+  // 双面可用性 = 打印机能力 且 文件类型能真正下发双面（未识别类型不能）
   const duplexAvailability = resolveDuplexAvailability({
     printerDuplexEnabled: duplexEnabled,
     kind: item?.kind,
   });
 
-  // 纸盒可用性 = 驱动上报了纸盒 且 文件类型能真正下发（文本走关联程序，不能）
+  // 纸盒可用性 = 驱动上报了纸盒 且 文件类型能真正下发（未识别类型不能）
   const paperSourceAvailability = resolvePaperSourceAvailability({
     printer,
     kind: item?.kind,

@@ -1,12 +1,8 @@
 use std::path::Path;
 
-use crate::contracts::{
-    CapabilitySupport, PrintBatchResultItem, PrintQueueItemPayload, SystemPrinter,
-};
+use crate::contracts::{PrintBatchResultItem, PrintQueueItemPayload, SystemPrinter};
 use crate::documents::page_range::parse_page_range_expression;
 use crate::documents::preview::get_or_convert_office_pdf;
-#[cfg(windows)]
-use crate::documents::print_shell::print_file_to_printer;
 use crate::documents::{
     detect_document_kind, DocumentKind, ExcelPageOptions, PageScaleMode, PptLayout, PrintColorMode,
     PrintSides,
@@ -27,10 +23,9 @@ pub(crate) fn print_single_item_with_printer(
         return failed_item(item, "未指定打印机");
     }
 
-    let target_printer = match validate_printer_capabilities(&item, cached_printer) {
-        Ok(printer) => printer,
-        Err(error) => return failed_item(item, &error),
-    };
+    if let Err(error) = validate_printer_capabilities(&item, cached_printer) {
+        return failed_item(item, &error);
+    }
 
     let kind = detect_document_kind(path);
     if kind == DocumentKind::Unknown {
@@ -45,17 +40,17 @@ pub(crate) fn print_single_item_with_printer(
 
     let custom_range = item.settings.page_range_mode == "custom";
 
-    // Image/text do not define multi-page custom ranges.
-    if custom_range && matches!(kind, DocumentKind::Image | DocumentKind::Text) {
-        return failed_item(item, "图片/文本不支持自定义页码范围，请使用全部页");
+    // 图片是单页文档，不支持自定义页码范围。
+    if custom_range && kind == DocumentKind::Image {
+        return failed_item(item, "图片不支持自定义页码范围，请使用全部页");
     }
 
     #[cfg(windows)]
-    let print_result = print_item_windows(app, &item, path, kind, custom_range, &target_printer);
+    let print_result = print_item_windows(app, &item, path, kind, custom_range);
 
     #[cfg(not(windows))]
     let print_result: Result<(), String> = {
-        let _ = (app, path, kind, custom_range, &target_printer);
+        let _ = (app, path, kind, custom_range);
         Err("当前平台不支持打印".to_string())
     };
 
@@ -85,7 +80,7 @@ fn resolve_print_sides(sides_mode: &str, flip_mode: &str) -> PrintSides {
     }
 }
 
-/// Shell `printto` / staged PDF handlers may open files asynchronously.
+/// 按文档类型选择打印链路；颜色设置只能在 GDI/PDF 链路中生效。
 #[cfg(windows)]
 fn print_item_windows(
     app: &tauri::AppHandle,
@@ -93,15 +88,11 @@ fn print_item_windows(
     path: &Path,
     kind: DocumentKind,
     custom_range: bool,
-    target_printer: &SystemPrinter,
 ) -> Result<(), String> {
     let printer = item.settings.printer_name.as_str();
     let copies = item.settings.copies.max(1);
     let sides = resolve_print_sides(&item.settings.sides_mode, &item.settings.flip_mode);
     let color_mode = PrintColorMode::parse(&item.settings.color_mode);
-    let printer_supports_color = target_printer.color.support == CapabilitySupport::Supported;
-    let force_pdf_for_monochrome =
-        printer_supports_color && color_mode == PrintColorMode::Monochrome;
     let paper_source = item.settings.paper_source;
     let scale_mode = PageScaleMode::parse(&item.settings.page_scale_mode);
     let excel_options = if kind == DocumentKind::Excel {
@@ -152,128 +143,58 @@ fn print_item_windows(
             )
         }
 
-        DocumentKind::Word => {
-            // COM PrintOut cannot request duplex/paper-source/exact GDI scaling/DEVMODE monochrome;
-            // those jobs must go through the PDF path.
-            if sides != PrintSides::Simplex
-                || paper_source.is_some()
-                || scale_mode != PageScaleMode::Fit
-                || force_pdf_for_monochrome
-            {
-                return fallback_office_via_pdf(
-                    item,
-                    path,
-                    kind,
-                    custom_range,
-                    sides,
-                    color_mode,
-                    scale_mode,
-                    ExcelPageOptions::default(),
-                    PptLayout::default(),
-                    "Word 黑白、双面、纸盒或页面缩放打印需要 PDF 路径",
-                );
-            }
-            // Word COM PrintOut honors section PageSetup orientation.
-            match crate::documents::office_print::print_office_to_printer(
+        DocumentKind::Word | DocumentKind::Excel | DocumentKind::PowerPoint => {
+            // COM PrintOut 与 Shell printto 都不接收本应用构造的 DEVMODE；
+            // 继续走它们会丢掉颜色、双面、纸盒与缩放设置，因此 Office 一律先转 PDF，
+            // 再由同一条 GDI 链路按设置打印。转换失败就明确失败，不再回退关联程序。
+            let reason = if custom_range {
+                "自定义页码需要 Office 转 PDF"
+            } else if !ppt_layout.is_default() {
+                "PPT 讲义版面需要 Office 转 PDF"
+            } else {
+                "Office 打印需要经 PDF 链路应用颜色、双面、纸盒与页面缩放设置"
+            };
+            print_office_via_pdf(
+                item,
                 path,
                 kind,
-                printer,
-                copies,
-                item.settings.page_range_mode.as_str(),
-                item.settings.page_range_expression.as_str(),
-            ) {
-                Ok(()) => Ok(()),
-                Err(office_error) => {
-                    // Fallback: convert to PDF then native-print (still orientation-safe).
-                    fallback_office_via_pdf(
-                        item,
-                        path,
-                        kind,
-                        custom_range,
-                        sides,
-                        color_mode,
-                        scale_mode,
-                        ExcelPageOptions::default(),
-                        PptLayout::default(),
-                        &office_error,
-                    )
-                }
-            }
-        }
-
-        DocumentKind::Excel | DocumentKind::PowerPoint => {
-            if custom_range
-                || sides != PrintSides::Simplex
-                || paper_source.is_some()
-                || scale_mode != PageScaleMode::Fit
-                || !ppt_layout.is_default()
-                || force_pdf_for_monochrome
-            {
-                // Custom ranges, duplex, monochrome on color printers, paper source and exact GDI scaling require the PDF path.
-                let reason = if custom_range {
-                    "自定义页码"
-                } else if !ppt_layout.is_default() {
-                    "PPT 讲义版面需要 PDF 路径"
-                } else {
-                    "Excel/PPT 黑白、双面、纸盒或页面缩放打印需要 PDF 路径"
-                };
-                return fallback_office_via_pdf(
-                    item,
-                    path,
-                    kind,
-                    custom_range,
-                    sides,
-                    color_mode,
-                    scale_mode,
-                    excel_options,
-                    ppt_layout,
-                    reason,
-                );
-            }
-
-            match crate::documents::office_print::print_office_to_printer_with_options(
-                path,
-                kind,
-                printer,
-                copies,
-                "all",
-                "",
+                custom_range,
+                sides,
+                color_mode,
+                scale_mode,
                 excel_options,
-            ) {
-                Ok(()) => Ok(()),
-                Err(office_error) => fallback_office_via_pdf(
-                    item,
-                    path,
-                    kind,
-                    false,
-                    sides,
-                    color_mode,
-                    scale_mode,
-                    excel_options,
-                    ppt_layout,
-                    &office_error,
-                ),
-            }
+                ppt_layout,
+                reason,
+            )
         }
 
         DocumentKind::Text => {
-            // 文本文件走系统关联程序的 printto，DEVMODE 归关联程序所有，
-            // 双面/纸盒都无法由本进程强制下发。界面已按「不支持双面」禁用该项，
-            // 这里再兜一层：万一有绕过界面的调用，宁可明确失败也不静默按单面输出。
-            if sides != PrintSides::Simplex {
-                return Err(
-                    "文本文件由系统关联程序打印，无法强制双面；请改选单面打印或先转为 PDF"
-                        .to_string(),
-                );
-            }
-            match item.settings.paper_source {
-                // printto 的 DEVMODE 归关联程序，无法保证纸盒生效。
-                Some(_) => Err(
-                    "文本文件由系统关联程序打印，无法指定纸盒；请选择 PDF 路径或改回自动"
-                        .to_string(),
-                ),
-                None => print_file_to_printer(path, printer, copies),
-            }
+            // 纯文本不再交给 Shell printto：关联程序不接收我们的 DEVMODE，颜色会被丢弃。
+            // 与 Markdown 共用同一排版导出链路：应用内生成 PDF，再走 GDI 链路应用全部设置。
+            let prepared = crate::documents::markdown_pdf::prepare_plain_text_pdf(
+                app,
+                path,
+                &crate::documents::preview::preview_cache_root_dir(),
+            )?;
+            let selected_pages = if custom_range {
+                Some(parse_page_range_expression(
+                    &item.settings.page_range_expression,
+                    Some(prepared.page_count),
+                )?)
+            } else {
+                None
+            };
+            print_pdf_preserving_orientation(
+                &prepared.pdf_path,
+                printer,
+                copies,
+                sides,
+                color_mode,
+                paper_source,
+                scale_mode,
+                false,
+                selected_pages.as_deref(),
+            )
         }
 
         DocumentKind::Markdown => {
@@ -340,7 +261,7 @@ fn print_pdf_preserving_orientation(
 
 #[cfg(windows)]
 #[allow(clippy::too_many_arguments)]
-fn fallback_office_via_pdf(
+fn print_office_via_pdf(
     item: &PrintQueueItemPayload,
     path: &Path,
     kind: DocumentKind,
@@ -350,54 +271,18 @@ fn fallback_office_via_pdf(
     scale_mode: PageScaleMode,
     excel_options: ExcelPageOptions,
     ppt_layout: PptLayout,
-    prior_error: &str,
+    reason: &str,
 ) -> Result<(), String> {
     let printer = item.settings.printer_name.as_str();
     let paper_source = item.settings.paper_source;
     let copies = item.settings.copies.max(1);
-    let force_monochrome = color_mode == PrintColorMode::Monochrome;
 
-    let pdf_path = match get_or_convert_office_pdf(path, kind, excel_options) {
-        Ok(pdf) => pdf,
-        Err(convert_error) => {
-            if sides != PrintSides::Simplex {
-                // Duplex cannot be honored through association handlers;
-                // fail loudly instead of silently printing single-sided.
-                return Err(format!(
-                    "{prior_error}；Office 转 PDF 失败：{convert_error}；双面打印无法使用关联程序回退"
-                ));
-            }
-            if force_monochrome {
-                return Err(format!(
-                    "{prior_error}；Office 转 PDF 失败：{convert_error}；黑白打印无法使用关联程序回退"
-                ));
-            }
-            if !excel_options.is_original()
-                || scale_mode != PageScaleMode::Fit
-                || !ppt_layout.is_default()
-            {
-                return Err(format!(
-                    "{prior_error}；Office 转 PDF 失败：{convert_error}；自定义缩放、方向或 PPT 版面无法使用关联程序回退"
-                ));
-            }
-            if !item.allow_association_fallback {
-                return Err(format!(
-                    "{prior_error}；Office 转 PDF 也失败：{convert_error}"
-                ));
-            }
-            if custom_range {
-                return Err(format!(
-                    "{prior_error}；{convert_error}；自定义页码需要 Office 转 PDF，无法使用关联程序回退"
-                ));
-            }
-            // Association fallback cannot prove orientation fidelity.
-            return print_file_to_printer(path, printer, copies).map_err(|shell_error| {
-                format!(
-                    "{prior_error}；Office 转 PDF 失败：{convert_error}；关联程序回退：{shell_error}"
-                )
-            });
-        }
-    };
+    let pdf_path =
+        get_or_convert_office_pdf(path, kind, excel_options).map_err(|convert_error| {
+            // 关联程序（Shell printto）不接收本应用的 DEVMODE：颜色、双面、纸盒与缩放
+            // 都无法保证。转换失败时明确报错，不再静默回退到关联程序。
+            format!("{reason}；Office 转 PDF 失败：{convert_error}")
+        })?;
 
     let selected_pages = if custom_range {
         Some(parse_page_range_expression(

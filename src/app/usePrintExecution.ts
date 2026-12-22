@@ -154,7 +154,7 @@ export function usePrintExecution({
       mergePrintSettings(globalSettings, override),
       selectedPrinter,
     );
-    // 只下发真实可达成的能力：打印机不支持双面，或文件类型（文本）无法强制双面时，按单面提交。
+    // 只下发真实可达成的能力：打印机不支持双面，或文件类型无法下发双面时，按单面提交。
     const duplexAvailability = resolveDuplexAvailability({
       printerDuplexEnabled: availability.duplexEnabled,
       kind: item.kind,
@@ -296,7 +296,7 @@ export function usePrintExecution({
         modal.confirm({
           title: 'Office 文档打印说明',
           content:
-            'Office 文档优先通过本机已安装的 Word / Excel / PowerPoint 处理以保证版面、双面与色彩参数精确生效；若转换不可用且未指定受限参数，才回退系统关联程序。是否继续？',
+            'Office 文档将通过本机已安装的 Word / Excel / PowerPoint 转为 PDF 后按所选参数打印，以保证颜色、双面、纸盒与版面精确生效；若缺少对应 Office 组件将明确报错。是否继续？',
           okText: '继续打印',
           cancelText: '取消',
           onOk: () => resolve(true),

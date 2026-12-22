@@ -321,8 +321,8 @@ describe('calculateBatchMetrics', () => {
 });
 
 describe('duplex capability by file kind', () => {
-  it('treats text files as unable to enforce duplex', () => {
-    expect(supportsDuplexForKind('text')).toBe(false);
+  it('honors duplex for text because it now prints through the PDF path', () => {
+    expect(supportsDuplexForKind('text')).toBe(true);
     expect(supportsDuplexForKind('unknown')).toBe(false);
     expect(supportsDuplexForKind('pdf')).toBe(true);
     expect(supportsDuplexForKind('word')).toBe(true);
@@ -332,17 +332,15 @@ describe('duplex capability by file kind', () => {
     expect(
       resolveDuplexAvailability({ printerDuplexEnabled: false, kind: 'pdf' }).enabled,
     ).toBe(false);
-    const text = resolveDuplexAvailability({ printerDuplexEnabled: true, kind: 'text' });
-    expect(text.enabled).toBe(false);
-    expect(text.reason).toContain('文本文件');
+    const unknown = resolveDuplexAvailability({ printerDuplexEnabled: true, kind: 'unknown' });
+    expect(unknown.enabled).toBe(false);
+    expect(unknown.reason).toContain('无法打印');
   });
 
-  it('forces simplex for text so the UI never claims duplex', () => {
+  it('halves sheets for both text and pdf when duplex is available', () => {
     const globalSettings = createDefaultGlobalSettings('HP');
     globalSettings.sidesMode = 'duplex';
 
-    // Item 1: 8 pages but text -> duplex cannot be enforced -> 8 sheets
-    // Item 2: 8 pages pdf -> duplex honored -> 4 sheets
     const metrics = calculateBatchMetrics(
       [
         { pageCount: 8, override: {}, kind: 'text' },
@@ -353,8 +351,8 @@ describe('duplex capability by file kind', () => {
     );
 
     expect(metrics.totalPages).toBe(16);
-    expect(metrics.totalSheets).toBe(12);
-    expect(metrics.savedSheets).toBe(4);
+    expect(metrics.totalSheets).toBe(8);
+    expect(metrics.savedSheets).toBe(8);
   });
 
   it('does not halve sheets when the printer cannot duplex', () => {
@@ -374,7 +372,7 @@ describe('duplex capability by file kind', () => {
   it('effectiveSidesMode degrades to simplex when duplex is unavailable', () => {
     const unavailable = resolveDuplexAvailability({
       printerDuplexEnabled: true,
-      kind: 'text',
+      kind: 'unknown',
     });
     expect(effectiveSidesMode('duplex', unavailable)).toBe('simplex');
 

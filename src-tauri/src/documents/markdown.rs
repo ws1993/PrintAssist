@@ -87,6 +87,36 @@ a { color: #1e5eff; text-decoration: none; overflow-wrap: break-word; }
 .md-task { font-family: Consolas, monospace; }
 "#;
 
+/// 纯文本打印样式：保留原始换行，不做 Markdown 解析。
+const PLAIN_TEXT_STYLE: &str = r#"
+pre.plain-text {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  font-family: "Cascadia Mono", Consolas, "Courier New", monospace;
+  font-size: 9.5pt;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+"#;
+
+/// 把纯文本排版成一页完整的、可打印的 HTML 文档。
+///
+/// 原文只做 HTML 转义，保留全部空白与换行，不解释任何 Markdown 语法。
+pub fn render_plain_text_html(source: &str, title: &str) -> String {
+    format!(
+        "<!doctype html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\">\
+<title>{}</title><style>{}{}</style></head><body><pre class=\"plain-text\">{}</pre></body></html>",
+        escape_html(title),
+        DOCUMENT_STYLE,
+        PLAIN_TEXT_STYLE,
+        escape_html(source)
+    )
+}
+
 /// 把 Markdown 源码排版成一页完整的、可打印的 HTML 文档。
 ///
 /// `title` 只用于文档标题，会被转义。
@@ -319,5 +349,22 @@ mod tests {
         let html = render_document_html("正文", "<标题>");
         assert!(html.contains("&lt;标题&gt;"), "html={html}");
         assert!(!html.contains("<title><标题>"), "html={html}");
+    }
+
+    #[test]
+    fn renders_plain_text_with_escaped_markup_and_preserved_newlines() {
+        let html = render_plain_text_html("第一行\n<script>alert(1)</script>", "<日志>");
+        assert!(html.contains("<title>&lt;日志&gt;</title>"), "html={html}");
+        assert!(
+            html.contains(
+                "<pre class=\"plain-text\">第一行\n&lt;script&gt;alert(1)&lt;/script&gt;</pre>"
+            ),
+            "html={html}"
+        );
+        assert!(
+            !html.contains("<script>alert"),
+            "原始 HTML 不得进入文档: {html}"
+        );
+        assert!(html.contains("pre.plain-text"), "html={html}");
     }
 }

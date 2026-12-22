@@ -156,12 +156,12 @@ export function hasFileOverride(fileOverride: FileSettingsOverride): boolean {
 /**
  * 文件类型是否能让双面真正下发到打印机。
  *
- * 文本文件走系统关联程序（`printto`）打印，DEVMODE 由关联程序持有，应用无法强制双面；
- * 未识别类型本就无法打印，同样按不支持处理。未提供 kind 时按可双面处理，
+ * 除无法打印的未识别类型外，其余文档都由应用走可控的打印链路
+ * （纯文本与 Markdown 由应用排版成 PDF）。未提供 kind 时按可双面处理，
  * 与既有行为保持一致。
  */
 export function supportsDuplexForKind(kind?: string): boolean {
-  return kind !== 'text' && kind !== 'unknown';
+  return kind !== 'unknown';
 }
 
 export interface DuplexAvailability {
@@ -183,7 +183,7 @@ export function resolveDuplexAvailability(options: {
   if (!supportsDuplexForKind(options.kind)) {
     return {
       enabled: false,
-      reason: '文本文件由系统关联程序打印，无法强制双面，将按单面输出',
+      reason: '该文件类型无法打印，不能下发双面设置',
     };
   }
   return { enabled: true };
@@ -398,7 +398,7 @@ export interface PaperSourceAvailability {
 
 /**
  * 纸盒可用性 = 驱动上报了纸盒 且 文件类型能下发。
- * 文本与未知类型走关联程序，DEVMODE 不在我们手里。
+ * 未识别类型无法打印，不能指定纸盒。
  */
 export function resolvePaperSourceAvailability(options: {
   printer: SystemPrinter | undefined;
@@ -410,8 +410,8 @@ export function resolvePaperSourceAvailability(options: {
   if (options.printer.paperSources.length === 0) {
     return { enabled: false, reason: '当前打印机未上报纸盒' };
   }
-  if (options.kind === 'text' || options.kind === 'unknown') {
-    return { enabled: false, reason: '文本文件由关联程序打印，无法指定纸盒' };
+  if (options.kind === 'unknown') {
+    return { enabled: false, reason: '未识别的文件类型无法打印，不能指定纸盒' };
   }
   return { enabled: true };
 }
@@ -514,9 +514,9 @@ export interface PageScaleAvailability {
 
 /**
  * 页面缩放模式可用性：
- * - PDF 与 Office 文档走 PDF 物理尺寸渲染链路，可精确执行 1:1 实际大小 / 仅缩小；
+ * - PDF、Office、Markdown 与纯文本走 PDF 物理尺寸渲染链路，可精确执行 1:1 实际大小 / 仅缩小；
  * - 图片缺少可靠的物理打印 DPI，统一按「适合页面」输出；
- * - 文本/未知类型由系统关联程序打印，应用无法控制缩放。
+ * - 未识别类型无法打印。
  */
 export function resolvePageScaleAvailability(kind?: string): PageScaleAvailability {
   if (kind === 'image') {
@@ -525,10 +525,10 @@ export function resolvePageScaleAvailability(kind?: string): PageScaleAvailabili
       reason: '图片默认按适合页面最大化输出，不支持实际大小缩放',
     };
   }
-  if (kind === 'text' || kind === 'unknown') {
+  if (kind === 'unknown') {
     return {
       enabled: false,
-      reason: '文本文件由系统关联程序打印，无法控制页面缩放',
+      reason: '未识别的文件类型无法打印，不支持页面缩放',
     };
   }
   return { enabled: true };
