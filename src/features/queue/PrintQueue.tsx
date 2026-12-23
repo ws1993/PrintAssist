@@ -9,7 +9,7 @@ import {
   Trash,
   Trash2,
 } from 'lucide-react';
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { Popconfirm, Tooltip } from 'antd';
 import type { QueueItem } from '../../domain/queueTypes';
 import { SORT_FIELD_LABELS, type QueueSortField, type QueueSortRule } from '../../domain/queueSort';
@@ -66,6 +66,8 @@ export interface PrintQueueProps {
   onReorder: (id: string, toIndex: number) => void;
   printDisabled?: boolean;
   onPickFiles?: () => void;
+  /** 打印完成后展示在工具栏下方、列表上方的紧凑结果条。 */
+  summarySlot?: ReactNode;
 }
 
 export function PrintQueue({
@@ -97,6 +99,7 @@ export function PrintQueue({
   onReorder,
   printDisabled = false,
   onPickFiles,
+  summarySlot,
 }: PrintQueueProps) {
   const paperSourceChoices = buildPaperSourceChoices(printer, paperSourceLabels);
 
@@ -399,6 +402,7 @@ export function PrintQueue({
         onPreview={onPreview}
         onUpdateOverride={onUpdateOverride}
         onPickFiles={onPickFiles}
+        summarySlot={summarySlot}
       />
     </div>
   );

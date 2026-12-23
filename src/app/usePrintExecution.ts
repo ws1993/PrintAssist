@@ -323,12 +323,10 @@ export function usePrintExecution({
         items: payloads.map((item) => ({ ...item, allowAssociationFallback: true })),
       });
       dispatch({ type: 'finish_print', summary: createPrintSummary(batchResult.results) });
-      if (batchResult.failed > 0) {
-        message.warning(`打印结束：成功 ${batchResult.succeeded}，失败 ${batchResult.failed}`);
-      } else if (!options.offerQueueClear) {
+      // 批次完成结果已由队列内联结果条（PrintSummary）统一承载，这里不再叠加重复 Toast；
+      // 单文件快捷打印保留轻提示以便抽屉关闭后即时感知。
+      if (!options.offerQueueClear && batchResult.failed === 0) {
         message.success(`${payloads[0]?.fileName ?? '当前文件'}：打印完成`);
-      } else {
-        message.success(`整批打印完成：成功 ${batchResult.succeeded} 份`);
       }
     } catch (error) {
       dispatch({

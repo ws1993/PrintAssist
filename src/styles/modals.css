@@ -1,6 +1,220 @@
-/* Results & Summary */
-.summary-panel {
-  margin: 12px 20px 0;
+/* Results & Summary (Compact Inline Bar) */
+.summary-bar-wrap {
+  flex-shrink: 0;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-light);
+  background: var(--bg-card);
+  overflow: hidden;
+  transition: var(--transition);
+}
+
+.summary-bar-wrap.is-success {
+  background: var(--success-light);
+  border-color: var(--success-border);
+}
+
+.summary-bar-wrap.is-warning {
+  background: var(--warning-light);
+  border-color: var(--warning-border);
+}
+
+.summary-bar-wrap.is-danger {
+  background: var(--danger-light);
+  border-color: var(--danger-border);
+}
+
+.summary-bar-wrap.is-neutral {
+  background: var(--bg-card-subtle);
+  border-color: var(--border-light);
+}
+
+.summary-bar-main {
+  min-height: 40px;
+  padding: 6px 10px 6px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.summary-bar-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.summary-bar-icon {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+.summary-bar-wrap.is-success .summary-bar-icon {
+  color: var(--success);
+}
+
+.summary-bar-wrap.is-warning .summary-bar-icon {
+  color: var(--warning);
+}
+
+.summary-bar-wrap.is-danger .summary-bar-icon {
+  color: var(--danger);
+}
+
+.summary-bar-wrap.is-neutral .summary-bar-icon {
+  color: var(--text-secondary);
+}
+
+.summary-bar-title {
+  font-weight: 600;
+  color: var(--text-main);
+  white-space: nowrap;
+}
+
+.summary-bar-sep {
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.summary-bar-metrics {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.summary-bar-wrap.is-success .summary-bar-metrics {
+  color: var(--success-text);
+}
+
+.summary-bar-wrap.is-warning .summary-bar-metrics {
+  color: var(--warning-text);
+}
+
+.summary-bar-wrap.is-danger .summary-bar-metrics {
+  color: var(--danger-text);
+}
+
+.summary-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.summary-btn-subtle {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-light);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: var(--transition);
+  white-space: nowrap;
+}
+
+.summary-btn-subtle:hover {
+  color: var(--text-main);
+  border-color: var(--text-muted);
+  background: var(--bg-hover);
+}
+
+.summary-btn-primary {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--primary);
+  background: var(--primary);
+  color: var(--bg-card);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: var(--transition);
+  white-space: nowrap;
+}
+
+.summary-btn-primary:hover {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+}
+
+.summary-btn-close {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.summary-btn-close:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+
+.summary-failure-list {
+  border-top: 1px solid var(--border-light);
+  background: var(--bg-card);
+  max-height: 156px;
+  overflow-y: auto;
+  padding: 6px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.summary-failure-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 12px;
+}
+
+.summary-failure-row:last-child {
+  border-bottom: none;
+}
+
+.summary-failure-name {
+  font-weight: 600;
+  color: var(--text-main);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 0 1 45%;
+}
+
+.summary-failure-reason {
+  color: var(--danger);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 55%;
+  text-align: right;
 }
 
 /* Proxy Settings Modal */

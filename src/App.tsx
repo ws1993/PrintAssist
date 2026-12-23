@@ -183,22 +183,6 @@ function PrintAssistWorkbench() {
               </div>
             )}
 
-            <PrintSummary
-              summary={queueState.lastSummary}
-              onRetryFailed={() => {
-                const failedIds =
-                  queueState.lastSummary?.results
-                    .filter((result) => result.status === 'failed')
-                    .map((result) => result.queueItemId) ?? [];
-                dispatch({ type: 'retry_failed', ids: failedIds });
-                void printExec.executePrint(true);
-              }}
-              onClearCompleted={() => {
-                dispatch({ type: 'clear_queue' });
-                message.success('已清空已完成批次');
-              }}
-            />
-
             <PrintQueue
               items={queueState.items}
               globalSettings={printerState.effectiveGlobalSettings}
@@ -211,6 +195,24 @@ function PrintAssistWorkbench() {
               printer={printerState.selectedPrinter}
               paperSourceLabels={persisted.currentPaperSourceLabels}
               printDisabled={!printerState.availability.printEnabled}
+              summarySlot={
+                <PrintSummary
+                  summary={queueState.lastSummary}
+                  onRetryFailed={() => {
+                    const failedIds =
+                      queueState.lastSummary?.results
+                        .filter((result) => result.status === 'failed')
+                        .map((result) => result.queueItemId) ?? [];
+                    dispatch({ type: 'retry_failed', ids: failedIds });
+                    void printExec.executePrint(true);
+                  }}
+                  onClearCompleted={() => {
+                    dispatch({ type: 'clear_queue' });
+                    message.success('已清空已完成批次');
+                  }}
+                  onDismiss={() => dispatch({ type: 'dismiss_summary' })}
+                />
+              }
               onRemove={(id) => dispatch({ type: 'remove_item', id })}
               onBatchRemove={(ids) => {
                 dispatch({ type: 'batch_remove', ids });

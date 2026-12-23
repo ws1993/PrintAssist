@@ -16,7 +16,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
+import type { PointerEvent as ReactPointerEvent, ReactNode, RefObject } from 'react';
 import { App as AntdApp, Tooltip } from 'antd';
 import type { QueueItem } from '../../domain/queueTypes';
 import { SORT_FIELD_LABELS } from '../../domain/queueSort';
@@ -73,6 +73,7 @@ export interface QueueTableProps {
   onPreview: (id: string) => void;
   onUpdateOverride: (id: string, override: FileSettingsOverride) => void;
   onPickFiles?: () => void;
+  summarySlot?: ReactNode;
 }
 
 export function QueueTable({
@@ -100,6 +101,7 @@ export function QueueTable({
   onPreview,
   onUpdateOverride,
   onPickFiles,
+  summarySlot,
 }: QueueTableProps) {
   const { message } = AntdApp.useApp();
 
@@ -142,6 +144,7 @@ export function QueueTable({
 
   return (
     <div className="queue-content-wrap">
+      {summarySlot}
       {items.length === 0 ? (
         <div className="queue-empty-card">
           <div className="empty-icon-wrap">

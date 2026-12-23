@@ -36,6 +36,7 @@ export type QueueAction =
   | { type: 'pause_print' }
   | { type: 'resume_print' }
   | { type: 'retry_failed'; ids: string[] }
+  | { type: 'dismiss_summary' }
 
 
 
@@ -310,6 +311,12 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
         ),
       };
     }
+
+    case 'dismiss_summary':
+      return {
+        ...state,
+        lastSummary: null,
+      };
 
     case 'apply_sort': {
       // 按规则重排强制覆盖此前的人工调整。

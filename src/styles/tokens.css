@@ -38,10 +38,16 @@
   
   --success: #10b981;
   --success-light: #ecfdf5;
+  --success-border: #a7f3d0;
+  --success-text: #065f46;
   --warning: #f59e0b;
   --warning-light: #fffbeb;
+  --warning-border: #fde68a;
+  --warning-text: #92400e;
   --danger: #ef4444;
   --danger-light: #fef2f2;
+  --danger-border: #fecaca;
+  --danger-text: #991b1b;
   
   --radius-xs: 4px;
   --radius-sm: 6px;
