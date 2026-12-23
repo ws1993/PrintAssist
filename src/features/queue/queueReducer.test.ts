@@ -114,6 +114,30 @@ describe('queueReducer', () => {
     expect(state.items[1].status).toBe('ready');
   });
 
+  it('resets succeeded items to pending when a reprint starts', () => {
+    let state = queueReducer(createEmptyQueueState(), {
+      type: 'append_files',
+      paths: ['C:\\docs\\a.pdf'],
+    });
+    const id = state.items[0].id;
+    state = queueReducer(state, {
+      type: 'finish_print',
+      summary: createPrintSummary([
+        {
+          queueItemId: id,
+          path: state.items[0].path,
+          fileName: state.items[0].fileName,
+          status: 'succeeded',
+        },
+      ]),
+    });
+    expect(state.items[0].status).toBe('succeeded');
+
+    state = queueReducer(state, { type: 'begin_print', ids: [id] });
+
+    expect(state.items[0].status).toBe('pending');
+  });
+
   it('supports batch update and batch remove', () => {
     let state = queueReducer(createEmptyQueueState(), {
       type: 'append_files',

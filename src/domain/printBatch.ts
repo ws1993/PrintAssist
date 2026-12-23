@@ -25,3 +25,18 @@ export function selectPrintableItems(
     return item.status !== 'succeeded' && item.kind !== 'unknown';
   });
 }
+
+/**
+ * 选出上一批已打印成功的队列项，用于「重新打印已成功项」。
+ *
+ * 契约与 selectPrintableItems 一致：只做筛选，保持队列显示顺序。
+ * 仅上一批结果中的成功项会入选，旧批次的成功项不会被顺带重打。
+ */
+export function selectSucceededItems(
+  items: QueueItem[],
+  succeededIds: ReadonlySet<string>,
+): QueueItem[] {
+  return items.filter(
+    (item) => item.status === 'succeeded' && succeededIds.has(item.id),
+  );
+}

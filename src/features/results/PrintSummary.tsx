@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   Info,
+  Printer,
   RotateCw,
   Trash2,
   X,
@@ -15,6 +16,7 @@ import type { PrintJobSummary } from '../../domain/queueTypes';
 export interface PrintSummaryProps {
   summary: PrintJobSummary | null;
   onRetryFailed: () => void;
+  onReprintSucceeded?: () => void;
   onClearCompleted?: () => void;
   onDismiss?: () => void;
 }
@@ -61,6 +63,7 @@ function buildSummaryCopy(summary: PrintJobSummary): { title: string; metrics: s
 export function PrintSummary({
   summary,
   onRetryFailed,
+  onReprintSucceeded,
   onClearCompleted,
   onDismiss,
 }: PrintSummaryProps) {
@@ -123,6 +126,17 @@ export function PrintSummary({
             </button>
           )}
 
+          {summary.succeeded > 0 && onReprintSucceeded && (
+            <button
+              type="button"
+              className="summary-btn-subtle"
+              title="再次打印本批已成功的文件，点击后弹出确认"
+              onClick={onReprintSucceeded}
+            >
+              <Printer size={13} />
+              <span>重新打印已成功项</span>
+            </button>
+          )}
           {summary.failed > 0 ? (
             <button type="button" className="summary-btn-primary" onClick={onRetryFailed}>
               <RotateCw size={13} />

@@ -264,7 +264,8 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
         lastSummary: null,
         items: state.items.map((item) => {
           if (!targetIds.has(item.id)) return item;
-          return item.status === 'failed' || item.status === 'succeeded' || item.status === 'skipped'
+          // 成功项重新打印时也要回到待打印，避免整段重打期间仍显示「打印成功」。
+          return item.status === 'failed' || item.status === 'skipped'
             ? item
             : { ...item, status: 'pending', errorMessage: undefined };
         }),

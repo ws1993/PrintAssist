@@ -56,13 +56,15 @@ const allFailedSummary: PrintJobSummary = {
 };
 
 describe('PrintSummary 紧凑内联结果条', () => {
-  it('全部成功时单行展示精简文案，省略 0 计数，支持清空与关闭', () => {
+  it('全部成功时单行展示精简文案，省略 0 计数，支持重打、清空与关闭', () => {
+    const onReprintSucceeded = vi.fn();
     const onClearCompleted = vi.fn();
     const onDismiss = vi.fn();
     const { container } = render(
       <PrintSummary
         summary={successSummary}
         onRetryFailed={vi.fn()}
+        onReprintSucceeded={onReprintSucceeded}
         onClearCompleted={onClearCompleted}
         onDismiss={onDismiss}
       />,
@@ -73,6 +75,9 @@ describe('PrintSummary 紧凑内联结果条', () => {
     expect(screen.getByText('共 3 份全部成功')).toBeTruthy();
     expect(screen.queryByText(/失败/)).toBeNull();
     expect(screen.queryByText(/跳过/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /重新打印已成功项/ }));
+    expect(onReprintSucceeded).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: /清空列表/ }));
     expect(onClearCompleted).toHaveBeenCalledTimes(1);
@@ -106,12 +111,33 @@ describe('PrintSummary 紧凑内联结果条', () => {
     expect(onRetryFailed).toHaveBeenCalledTimes(1);
   });
 
-  it('全部失败时使用危险语义样式', () => {
+  it('部分成功时同样提供重新打印已成功项入口', () => {
+    const onReprintSucceeded = vi.fn();
+    render(
+      <PrintSummary
+        summary={partialFailedSummary}
+        onRetryFailed={vi.fn()}
+        onReprintSucceeded={onReprintSucceeded}
+        onDismiss={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /重新打印已成功项/ }));
+    expect(onReprintSucceeded).toHaveBeenCalledTimes(1);
+  });
+
+  it('全部失败时使用危险语义样式，不提供重新打印入口', () => {
+    const onReprintSucceeded = vi.fn();
     const { container } = render(
-      <PrintSummary summary={allFailedSummary} onRetryFailed={vi.fn()} />,
+      <PrintSummary
+        summary={allFailedSummary}
+        onRetryFailed={vi.fn()}
+        onReprintSucceeded={onReprintSucceeded}
+      />,
     );
     expect(container.querySelector('.summary-bar-wrap.is-danger')).toBeTruthy();
     expect(screen.getByText('成功 0 份，失败 1 份')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /重新打印已成功项/ })).toBeNull();
   });
 
   it('summary 为 null 时不渲染', () => {

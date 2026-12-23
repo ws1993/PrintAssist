@@ -100,3 +100,37 @@ describe('时间列（按需显示）', () => {
     expect(ruleBody('.time-cell-clock')).toContain('white-space: nowrap');
   });
 });
+
+describe('队列顶部工具栏防挤压折行', () => {
+  it('工具栏外层按逻辑分组换行，右区保持右对齐且不被压缩', () => {
+    expect(ruleBody('.action-toolbar')).toContain('flex-wrap: wrap');
+    const right = ruleBody('.toolbar-right');
+    expect(right).toContain('flex-shrink: 0');
+    expect(right).toContain('margin-left: auto');
+  });
+
+  it('统计胶囊与工具栏按钮禁止文字竖向断行', () => {
+    const ecoBar = ruleBody('.paper-calculator-bar');
+    expect(ecoBar).toContain('white-space: nowrap');
+    expect(ecoBar).toContain('flex-shrink: 0');
+
+    const ecoStat = ruleBody('.eco-stat');
+    expect(ecoStat).toContain('white-space: nowrap');
+    expect(ecoStat).toContain('flex-shrink: 0');
+
+    for (const selector of [
+      '.batch-selection-box',
+      '.btn-batch-trigger',
+      '.btn-ghost-danger',
+      '.btn-toolbar-control,\r\n.btn-toolbar-stop',
+      '.btn-primary-print',
+    ]) {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\r\\n/g, '\\s*');
+      const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+      expect(match, `Missing CSS rule: ${selector}`).toBeTruthy();
+      const body = match![1].replace(/\s+/g, ' ');
+      expect(body).toContain('white-space: nowrap');
+      expect(body).toContain('flex-shrink: 0');
+    }
+  });
+});

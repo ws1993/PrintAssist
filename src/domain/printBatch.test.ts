@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { selectPrintableItems } from './printBatch';
+import { selectPrintableItems, selectSucceededItems } from './printBatch';
 import type { QueueItem, QueueItemStatus } from './queueTypes';
 
 function makeItem(id: string, overrides: Partial<QueueItem> = {}): QueueItem {
@@ -67,5 +67,27 @@ describe('selectPrintableItems', () => {
     const selected = selectPrintableItems(items, { onlyFailed: true, failedIds: none });
 
     expect(selected).toEqual([]);
+  });
+
+  it('selectSucceededItems 只取上一批结果中的成功项并保持队列顺序', () => {
+    const items = [
+      makeItem('old', { status: 'succeeded' }),
+      makeItem('a', { status: 'succeeded' }),
+      makeItem('ready', { status: 'ready' }),
+      makeItem('b', { status: 'succeeded' }),
+      makeItem('failed', { status: 'failed' }),
+    ];
+    const succeededIds = new Set(['b', 'a', 'ready', 'failed']);
+
+    const selected = selectSucceededItems(items, succeededIds);
+
+    // 只保留状态为 succeeded 且在上一批结果集合里的项，顺序不变。
+    expect(selected.map((item) => item.id)).toEqual(['a', 'b']);
+  });
+
+  it('selectSucceededItems 空集合时不下发任何项目', () => {
+    const items = [makeItem('a', { status: 'succeeded' })];
+
+    expect(selectSucceededItems(items, none)).toEqual([]);
   });
 });

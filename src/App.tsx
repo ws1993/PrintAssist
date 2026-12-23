@@ -198,6 +198,7 @@ function PrintAssistWorkbench() {
               summarySlot={
                 <PrintSummary
                   summary={queueState.lastSummary}
+                  onReprintSucceeded={() => void printExec.executeReprintSucceeded()}
                   onRetryFailed={() => {
                     const failedIds =
                       queueState.lastSummary?.results

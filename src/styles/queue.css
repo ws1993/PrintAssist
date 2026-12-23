@@ -19,21 +19,23 @@
 .action-toolbar {
   background: #fff;
   border-bottom: 1px solid var(--border-light);
-  padding: 12px 20px;
+  padding: 10px 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   flex-shrink: 0;
-  gap: 16px;
+  gap: 10px 12px;
 }
 
 .toolbar-left {
   display: flex;
   align-items: center;
-  gap: 12px;
-  /* 窗口收窄时允许换行，避免排序控件把批量按钮挤出可视区 */
+  gap: 8px;
+  /* 极端窄窗时允许左区内部换行，避免排序控件把批量按钮挤出可视区 */
   flex-wrap: wrap;
   row-gap: 8px;
+  min-width: 0;
 }
 
 .batch-selection-box {
@@ -46,6 +48,8 @@
   border-radius: var(--radius-md);
   font-size: 12px;
   font-weight: 600;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .ui-checkbox {
@@ -110,6 +114,7 @@
   font-size: 12px;
   font-weight: 600;
   color: var(--text-secondary);
+  white-space: nowrap;
 }
 
 .batch-actions-group {
@@ -117,6 +122,7 @@
   align-items: center;
   gap: 6px;
   position: relative;
+  flex-shrink: 0;
 }
 
 /* 排序规则控件 */
@@ -124,9 +130,10 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding-left: 10px;
-  margin-left: 4px;
+  padding-left: 8px;
+  margin-left: 2px;
   border-left: 1px solid var(--border-light);
+  flex-shrink: 0;
 }
 
 .sort-icon {
@@ -243,6 +250,8 @@
   gap: 5px;
   cursor: pointer;
   transition: var(--transition);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .btn-batch:hover:not(:disabled) {
@@ -277,6 +286,8 @@
   gap: 6px;
   cursor: pointer;
   transition: var(--transition);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .btn-batch-trigger:hover:not(:disabled),
@@ -492,20 +503,28 @@
 .paper-calculator-bar {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   background: linear-gradient(90deg, #ecfdf5 0%, #f0fdf4 100%);
   border: 1px solid #bbf7d0;
-  padding: 5px 14px;
+  padding: 5px 12px;
   border-radius: var(--radius-pill);
   font-size: 12px;
   color: #166534;
   font-weight: 600;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .eco-stat {
   display: flex;
   align-items: center;
   gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.eco-stat svg {
+  flex-shrink: 0;
 }
 
 .eco-stat-divider {
@@ -520,7 +539,9 @@
 .toolbar-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  flex-shrink: 0;
+  margin-left: auto;
 }
 
 .btn-ghost-danger {
@@ -528,7 +549,7 @@
   border: 1px solid var(--border-light);
   color: var(--text-secondary);
   height: 36px;
-  padding: 0 14px;
+  padding: 0 11px;
   border-radius: var(--radius-md);
   font-size: 12px;
   font-weight: 600;
@@ -537,6 +558,8 @@
   gap: 6px;
   cursor: pointer;
   transition: var(--transition);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .btn-ghost-danger:hover:not(:disabled) {
@@ -553,7 +576,7 @@
 .btn-toolbar-control,
 .btn-toolbar-stop {
   height: 36px;
-  padding: 0 14px;
+  padding: 0 11px;
   border-radius: var(--radius-md);
   font-family: inherit;
   font-size: 12px;
@@ -563,6 +586,8 @@
   gap: 6px;
   cursor: pointer;
   transition: var(--transition);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .btn-toolbar-control {
@@ -593,7 +618,7 @@
   border: none;
   color: #fff;
   height: 38px;
-  padding: 0 20px;
+  padding: 0 16px;
   border-radius: var(--radius-md);
   font-size: 13px;
   font-weight: 700;
@@ -603,6 +628,8 @@
   cursor: pointer;
   box-shadow: 0 4px 14px rgba(30, 94, 255, 0.35);
   transition: var(--transition);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .btn-primary-print:hover:not(:disabled) {

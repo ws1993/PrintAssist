@@ -9,7 +9,7 @@ import {
   subscribePrintBatchProgress,
 } from '../api/nativeBridge';
 import { parsePageRangeExpression } from '../domain/pageRange';
-import { selectPrintableItems } from '../domain/printBatch';
+import { selectPrintableItems, selectSucceededItems } from '../domain/printBatch';
 import {
   effectiveSidesMode,
   mergePrintSettings,
@@ -28,6 +28,10 @@ import type { QueueItem, QueueState } from '../domain/queueTypes';
 import { createPrintSummary, type QueueAction } from '../features/queue/queueReducer';
 import type { SystemPrinter } from '../shared/contracts/printer';
 import type { PrintQueueItemPayload } from '../shared/contracts/printJob';
+
+type BatchSelection = 'printable' | 'failed' | 'succeeded';
+
+const REPRINT_CONFIRM_NAME_LIMIT = 8;
 
 export interface UsePrintExecutionOptions {
   queueState: QueueState;
@@ -212,20 +216,40 @@ export function usePrintExecution({
     };
   };
 
-  const buildBatchPayload = (onlyFailed = false): PrintQueueItemPayload[] | null => {
+  const buildBatchPayload = (
+    selection: BatchSelection = 'printable',
+  ): PrintQueueItemPayload[] | null => {
     if (!ensurePrintDestination()) return null;
 
-    const failedResultIds = new Set(
-      queueState.lastSummary?.results
-        .filter((result) => result.status === 'failed')
-        .map((result) => result.queueItemId) ?? [],
-    );
-    // 下发顺序 = 队列显示顺序（拖拽后的人工顺序），selectPrintableItems 只筛选不改顺序。
-    const sourceItems = selectPrintableItems(queueState.items, {
-      onlyFailed,
-      failedIds: failedResultIds,
-    });
+    const results = queueState.lastSummary?.results ?? [];
+    let sourceItems: QueueItem[];
+    if (selection === 'failed') {
+      const failedResultIds = new Set(
+        results.filter((result) => result.status === 'failed').map((result) => result.queueItemId),
+      );
+      sourceItems = selectPrintableItems(queueState.items, {
+        onlyFailed: true,
+        failedIds: failedResultIds,
+      });
+    } else if (selection === 'succeeded') {
+      const succeededResultIds = new Set(
+        results
+          .filter((result) => result.status === 'succeeded')
+          .map((result) => result.queueItemId),
+      );
+      sourceItems = selectSucceededItems(queueState.items, succeededResultIds);
+    } else {
+      // 下发顺序 = 队列显示顺序（拖拽后的人工顺序），选择器只筛选不改顺序。
+      sourceItems = selectPrintableItems(queueState.items, {
+        onlyFailed: false,
+        failedIds: new Set<string>(),
+      });
+    }
     if (sourceItems.length === 0) {
+      if (selection === 'succeeded') {
+        message.warning('当前批次没有可重新打印的已成功文件');
+        return null;
+      }
       const allSucceeded =
         queueState.items.length > 0 &&
         queueState.items.every(
@@ -233,7 +257,12 @@ export function usePrintExecution({
         ) &&
         queueState.items.some((item) => item.status === 'succeeded');
       if (allSucceeded) {
-        message.info('当前批次文件均已打印成功，可清空后继续添加新文件');
+        const hasReprintEntry = results.some((result) => result.status === 'succeeded');
+        message.info(
+          hasReprintEntry
+            ? '当前批次文件均已打印成功，可重新打印已成功项或清空后添加新文件'
+            : '当前批次文件均已打印成功，可清空后继续添加新文件',
+        );
       } else {
         message.warning('没有可打印的文件');
       }
@@ -309,6 +338,26 @@ export function usePrintExecution({
     return true;
   };
 
+  /** 二次确认：重复打印已成功项会再次出纸，先列明数量与文件名。 */
+  const confirmReprintSucceeded = async (
+    targets: Array<{ fileName: string }>,
+  ): Promise<boolean> =>
+    new Promise<boolean>((resolve) => {
+      const names = targets.map((target) => target.fileName);
+      const listed =
+        names.length > REPRINT_CONFIRM_NAME_LIMIT
+          ? `${names.slice(0, REPRINT_CONFIRM_NAME_LIMIT).join('、')} 等`
+          : names.join('、');
+      modal.confirm({
+        title: '重新打印已成功项',
+        content: `将再次打印 ${names.length} 个已成功文件，可能重复消耗纸张。文件：${listed}`,
+        okText: '继续打印',
+        cancelText: '取消',
+        onOk: () => resolve(true),
+        onCancel: () => resolve(false),
+      });
+    });
+
   const executePayloads = async (
     payloads: PrintQueueItemPayload[],
     options: { offerQueueClear: boolean },
@@ -360,8 +409,22 @@ export function usePrintExecution({
 
   const executePrint = async (onlyFailed = false) => {
     if (!acquirePrintStartLock()) return;
-    const payloads = buildBatchPayload(onlyFailed);
+    const payloads = buildBatchPayload(onlyFailed ? 'failed' : 'printable');
     if (!payloads || !(await confirmOfficePrinting(payloads))) {
+      printStartLockRef.current = false;
+      return;
+    }
+    await executePayloads(payloads, { offerQueueClear: true });
+  };
+
+  const executeReprintSucceeded = async () => {
+    if (!acquirePrintStartLock()) return;
+    const payloads = buildBatchPayload('succeeded');
+    if (!payloads || !(await confirmOfficePrinting(payloads))) {
+      printStartLockRef.current = false;
+      return;
+    }
+    if (!(await confirmReprintSucceeded(payloads))) {
       printStartLockRef.current = false;
       return;
     }
@@ -380,6 +443,15 @@ export function usePrintExecution({
       return;
     }
 
+    // 已成功项再次单文件打印属于重复出纸，先让用户明确确认。
+    if (item.status === 'succeeded') {
+      const confirmed = await confirmReprintSucceeded([item]);
+      if (!confirmed) {
+        printStartLockRef.current = false;
+        return;
+      }
+    }
+
     dispatch({ type: 'update_override', id: item.id, override });
     onCloseSettingsDrawer();
     await executePayloads([payload], { offerQueueClear: false });
@@ -391,6 +463,7 @@ export function usePrintExecution({
     handleResumePrint,
     handleCancelPrint,
     executePrint,
+    executeReprintSucceeded,
     executeSinglePrint,
   };
 }
