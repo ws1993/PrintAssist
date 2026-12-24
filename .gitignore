@@ -24,3 +24,6 @@ rustfmt-install.log
 
 # Local Windows release artifacts; upload these via GitHub Releases.
 release/
+
+# Prebuilt PDFium runtime DLL fetched by scripts/fetch-pdfium.mjs
+src-tauri/resources/pdfium.dll
