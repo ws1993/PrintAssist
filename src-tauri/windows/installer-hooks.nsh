@@ -19,4 +19,6 @@
   DeleteRegKey HKCU "Software\Classes\*\shell\PrintAssist"
   DeleteRegKey HKCU "Software\Classes\Directory\shell\PrintAssist"
   Delete "$SENDTO\打印助手.lnk"
+  ; 日志随安装目录存放，卸载时一并清理，不留空文件夹
+  RMDir /r "$INSTDIR\logs"
 !macroend

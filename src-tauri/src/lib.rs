@@ -2,6 +2,7 @@ pub mod commands;
 pub mod contracts;
 pub mod documents;
 pub mod ingress;
+pub mod logging;
 pub mod printers;
 pub mod printing;
 
@@ -31,6 +32,8 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            // 日志：按天滚动 + 保留时长与总量上限清理，任何写入失败都不影响主流程。
+            crate::logging::init(app.handle());
             #[cfg(desktop)]
             {
                 use tauri::Manager;
@@ -69,6 +72,10 @@ pub fn run() {
             commands::validate_supported_path,
             commands::probe_document_info,
             commands::probe_file_times,
+            commands::get_log_status,
+            commands::set_log_retention_days,
+            commands::append_log_entries,
+            commands::export_log_bundle,
             documents::preview::prepare_document_preview,
             documents::preview::render_document_preview_page
         ])

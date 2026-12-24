@@ -228,9 +228,13 @@ fn shell_execute_open(file: &str, parameters: &str) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn list_system_printers() -> Result<Vec<SystemPrinter>, String> {
-    tauri::async_runtime::spawn_blocking(printers::list_system_printers_sync)
+    let result = tauri::async_runtime::spawn_blocking(printers::list_system_printers_sync)
         .await
-        .map_err(|error| format!("打印机列表读取失败：{error}"))?
+        .map_err(|error| format!("打印机列表读取失败：{error}"))?;
+    if let Err(error) = &result {
+        crate::logging::error("printer", &format!("读取系统打印机列表失败：{error}"));
+    }
+    result
 }
 
 #[tauri::command]
@@ -311,13 +315,24 @@ pub async fn run_print_batch(
     // 无论正常返回还是线程 panic，都要释放批次占用。
     let _active_batch = ActiveBatchGuard;
 
-    tauri::async_runtime::spawn_blocking(move || {
+    let item_count = request.items.len();
+    let printer_name = request
+        .items
+        .first()
+        .map(|item| item.settings.printer_name.clone())
+        .unwrap_or_default();
+    crate::logging::info(
+        "print",
+        &format!("打印批次开始：{item_count} 个文件，打印机：{printer_name}"),
+    );
+
+    let result = tauri::async_runtime::spawn_blocking(move || {
         // 同一批次内对相同目标打印机只查询一次驱动能力，避免在多文件连打时重复触发 Win32 RPC。
         let printer_cache: Arc<Mutex<HashMap<String, SystemPrinter>>> =
             Arc::new(Mutex::new(HashMap::new()));
         // Markdown 需要应用上下文来创建隐藏排版窗口，因此执行器持有一份句柄副本。
         let render_handle = app.clone();
-        drive_batch(
+        let batch_result = drive_batch(
             request.items,
             control,
             DEFAULT_ITEM_TIMEOUT,
@@ -325,25 +340,53 @@ pub async fn run_print_batch(
             move |event| {
                 let _ = app.emit("print-batch-progress", progress_event(event));
             },
-        )
+        );
+        // 单文件失败在 execute_print_item 内记录，这里记录批次汇总。
+        crate::logging::info(
+            "print",
+            &format!(
+                "打印批次结束：成功 {}，失败 {}，跳过 {}（共 {item_count} 个文件）",
+                batch_result.succeeded, batch_result.failed, batch_result.skipped
+            ),
+        );
+        batch_result
     })
     .await
-    .map_err(|error| format!("打印批次任务失败：{error}"))
+    .map_err(|error| {
+        let message = format!("打印批次任务失败：{error}");
+        crate::logging::error("print", &message);
+        message
+    })?;
+    Ok(result)
 }
 
 #[tauri::command]
 pub fn pause_print_batch() -> Result<(), String> {
-    with_active_batch(BatchControl::pause)
+    let result = with_active_batch(BatchControl::pause);
+    log_batch_control("暂停打印", &result);
+    result
 }
 
 #[tauri::command]
 pub fn resume_print_batch() -> Result<(), String> {
-    with_active_batch(BatchControl::resume)
+    let result = with_active_batch(BatchControl::resume);
+    log_batch_control("继续打印", &result);
+    result
 }
 
 #[tauri::command]
 pub fn cancel_print_batch() -> Result<(), String> {
-    with_active_batch(BatchControl::cancel)
+    let result = with_active_batch(BatchControl::cancel);
+    log_batch_control("停止打印", &result);
+    result
+}
+
+/// 批次控制（暂停/继续/停止）成功记 info，失败记 warn（例如当前没有批次）。
+fn log_batch_control(action: &str, result: &Result<(), String>) {
+    match result {
+        Ok(()) => crate::logging::info("print", &format!("已请求{action}")),
+        Err(error) => crate::logging::warn("print", &format!("{action}失败：{error}")),
+    }
 }
 
 /// 当前批次的控制权，同一时间只允许一个批次。
@@ -398,10 +441,15 @@ fn execute_print_item(
             _ => None,
         },
     };
+    let file_name = item.file_name.clone();
     let outcome = print_single_item_with_printer(app, item, printer.as_ref());
     match outcome.status.as_str() {
         "succeeded" => Ok(()),
-        _ => Err(outcome.message.unwrap_or_else(|| "打印失败".to_string())),
+        _ => {
+            let message = outcome.message.unwrap_or_else(|| "打印失败".to_string());
+            crate::logging::error("print", &format!("打印失败：{file_name}：{message}"));
+            Err(message)
+        }
     }
 }
 
@@ -869,6 +917,56 @@ pub async fn probe_file_times(paths: Vec<String>) -> Result<Vec<FileTimeInfo>, S
     .await
     .map(|result| Ok(result))
     .map_err(|error| format!("文件时间读取任务失败：{error}"))?
+}
+
+/// 读取日志状态：保留时长档位、当前占用与日志目录。
+#[tauri::command]
+pub fn get_log_status() -> Result<crate::logging::LogStatus, String> {
+    crate::logging::status()
+}
+
+/// 设置日志保留时长（14 / 30 / 90 / 180 天），立即按新保留时长清理过期日志。
+#[tauri::command]
+pub fn set_log_retention_days(days: u32) -> Result<crate::logging::LogStatus, String> {
+    crate::logging::set_retention_days(days)
+}
+
+/// 前端批量上报关键操作节点日志。日志写入失败不影响业务。
+#[tauri::command]
+pub fn append_log_entries(entries: Vec<crate::logging::LogEntryInput>) -> Result<(), String> {
+    crate::logging::append_entries(entries)
+}
+
+/// 弹出保存对话框，把日志文件与诊断信息打包为 zip 导出。用户取消时返回 `None`。
+#[tauri::command]
+pub async fn export_log_bundle(app: AppHandle) -> Result<Option<String>, String> {
+    let default_name = format!(
+        "PrintAssist-logs-{}.zip",
+        chrono::Local::now().format("%Y%m%d-%H%M%S")
+    );
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("ZIP 压缩包", &["zip"])
+        .set_file_name(&default_name)
+        .blocking_save_file();
+    let Some(file_path) = picked else {
+        return Ok(None);
+    };
+    let dest = file_path
+        .into_path()
+        .map_err(|error| format!("无法解析导出路径：{error}"))?;
+    crate::logging::export_zip(&dest, env!("CARGO_PKG_VERSION"))?;
+    crate::logging::info(
+        "log",
+        &format!(
+            "已导出日志包：{}",
+            dest.file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_default()
+        ),
+    );
+    Ok(Some(dest.to_string_lossy().to_string()))
 }
 
 #[cfg(test)]
