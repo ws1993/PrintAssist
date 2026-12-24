@@ -9,6 +9,7 @@ import {
   subscribePrintBatchProgress,
 } from '../api/nativeBridge';
 import { parsePageRangeExpression } from '../domain/pageRange';
+import { logError, logInfo, logWarn } from './logger';
 import { selectPrintableItems, selectSucceededItems } from '../domain/printBatch';
 import {
   effectiveSidesMode,
@@ -71,6 +72,11 @@ export function usePrintExecution({
           dispatch({ type: 'resume_print' });
           return;
         case 'timed_out':
+          logWarn(
+            'print',
+            `单份打印超时（${progress.timeoutSecs ?? 180} 秒无响应），已暂停整批`,
+            progress.queueItemId ? `queueItemId=${progress.queueItemId}` : undefined,
+          );
           message.warning(
             `有文件 ${progress.timeoutSecs ?? 180} 秒无响应，已自动暂停整批。该份可能仍在后台打印，重试前请先确认结果；也可继续或停止。`,
           );
@@ -362,6 +368,11 @@ export function usePrintExecution({
     payloads: PrintQueueItemPayload[],
     options: { offerQueueClear: boolean },
   ) => {
+    logInfo(
+      'print',
+      `开始打印：${payloads.length} 个文件，打印机：${globalSettings.printerName || '未选择'}`,
+      payloads.map((item) => item.fileName).join('、'),
+    );
     setBatchProgress({ completed: 0, total: payloads.length });
     dispatch({
       type: 'begin_print',
@@ -371,6 +382,15 @@ export function usePrintExecution({
       const batchResult = await runPrintBatch({
         items: payloads.map((item) => ({ ...item, allowAssociationFallback: true })),
       });
+      for (const result of batchResult.results) {
+        if (result.status === 'failed') {
+          logError('print', `打印失败：${result.fileName}：${result.message ?? '未知原因'}`);
+        }
+      }
+      logInfo(
+        'print',
+        `打印完成：成功 ${batchResult.succeeded}，失败 ${batchResult.failed}，跳过 ${batchResult.skipped}`,
+      );
       dispatch({ type: 'finish_print', summary: createPrintSummary(batchResult.results) });
       // 批次完成结果已由队列内联结果条（PrintSummary）统一承载，这里不再叠加重复 Toast；
       // 单文件快捷打印保留轻提示以便抽屉关闭后即时感知。
@@ -390,6 +410,7 @@ export function usePrintExecution({
           })),
         ),
       });
+      logError('print', '打印批次执行失败', error);
       message.error(error instanceof Error ? error.message : '打印执行失败');
     } finally {
       setBatchProgress(null);

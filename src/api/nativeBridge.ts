@@ -408,4 +408,54 @@ export async function expandFilePaths(paths: string[]): Promise<string[]> {
   return invokeCommand<string[]>('expand_file_paths', { paths });
 }
 
+/** 本地日志状态：保留时长档位、当前占用与日志目录。 */
+export interface LogStatus {
+  retentionDays: number;
+  retentionOptions: number[];
+  totalBytes: number;
+  maxTotalBytes: number;
+  maxFileBytes: number;
+  fileCount: number;
+  directory: string;
+}
+
+export interface LogEntryPayload {
+  level: 'info' | 'warn' | 'error';
+  category: string;
+  message: string;
+  detail?: string;
+}
+
+/** 前端批量上报日志；日志未初始化或写入失败都不影响业务。 */
+export async function appendLogEntries(entries: LogEntryPayload[]): Promise<void> {
+  if (!isTauriRuntime() || entries.length === 0) {
+    return;
+  }
+  await invokeCommand<void>('append_log_entries', { entries });
+}
+
+/** 读取日志状态；浏览器预览（非 Tauri 运行时）返回 null。 */
+export async function getLogStatus(): Promise<LogStatus | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return invokeCommand<LogStatus>('get_log_status');
+}
+
+/** 设置日志保留时长（14 / 30 / 90 / 180 天），返回更新后的状态。 */
+export async function setLogRetentionDays(days: number): Promise<LogStatus> {
+  if (!isTauriRuntime()) {
+    throw new Error('当前不在桌面运行时中，无法修改日志设置');
+  }
+  return invokeCommand<LogStatus>('set_log_retention_days', { days });
+}
+
+/** 弹出保存对话框导出日志包（zip）；用户取消时返回 null。 */
+export async function exportLogBundle(): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    throw new Error('当前不在桌面运行时中，无法导出日志包');
+  }
+  return invokeCommand<string | null>('export_log_bundle');
+}
+
 export { isTauriRuntime };

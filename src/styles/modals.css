@@ -930,6 +930,84 @@
   text-decoration: underline;
 }
 
+.about-log-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.about-log-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.about-log-field-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+.about-log-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.about-log-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.about-log-segmented .seg-btn {
+  padding: 6px 4px;
+  font-size: 12px;
+}
+
+.about-log-usage {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  background: var(--bg-card-subtle);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+}
+
+.about-log-usage-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.about-log-usage-main svg {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.about-log-path {
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.about-log-export-hint {
+  align-self: center;
+  flex: 1;
+  min-width: 180px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
 .about-clipboard-helper {
   position: fixed;
   top: 0;

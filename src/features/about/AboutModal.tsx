@@ -3,7 +3,9 @@ import {
   BookOpen,
   Check,
   Copy,
+  Download,
   ExternalLink,
+  HardDrive,
   Lock,
   MessageSquareWarning,
   Package,
@@ -14,9 +16,23 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { openExternalUrl } from '../../api/nativeBridge';
+import {
+  exportLogBundle,
+  getLogStatus,
+  openExternalUrl,
+  setLogRetentionDays,
+  type LogStatus,
+} from '../../api/nativeBridge';
 import { AppLogo } from '../../components/AppLogo';
 import { ABOUT_LINKS, LICENSE_SUMMARY, buildDiagnosticsText } from '../../domain/about';
+import {
+  DEFAULT_LOG_RETENTION_DAYS,
+  LOG_MAX_TOTAL_BYTES,
+  LOG_RETENTION_OPTIONS,
+  describeLogRetention,
+  formatLogBytes,
+  normalizeLogRetentionDays,
+} from '../../domain/logSettings';
 
 export interface AboutModalProps {
   open: boolean;
@@ -80,6 +96,64 @@ export function AboutModal({
   useEffect(() => {
     if (!open) setCopied(false);
   }, [open]);
+
+  const [logStatus, setLogStatus] = useState<LogStatus | null>(null);
+  const [logBusy, setLogBusy] = useState(false);
+  const [exportingLogs, setExportingLogs] = useState(false);
+
+  // 每次打开弹窗都重新读取日志状态（占用与文件数可能随清理或写入变化）。
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void getLogStatus()
+      .then((status) => {
+        if (!cancelled) setLogStatus(status);
+      })
+      .catch(() => {
+        if (!cancelled) setLogStatus(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  const handleSelectLogRetention = useCallback(
+    async (days: number) => {
+      if (!logStatus || logStatus.retentionDays === days || logBusy) return;
+      setLogBusy(true);
+      try {
+        const next = await setLogRetentionDays(days);
+        setLogStatus(next);
+        message.success(`日志保留时长已设为 ${describeLogRetention(days)}`);
+      } catch (error) {
+        message.error(error instanceof Error ? error.message : '设置日志保留时长失败');
+      } finally {
+        setLogBusy(false);
+      }
+    },
+    [logStatus, logBusy, message],
+  );
+
+  const handleExportLogs = useCallback(async () => {
+    if (exportingLogs) return;
+    setExportingLogs(true);
+    try {
+      const path = await exportLogBundle();
+      if (!path) return; // 用户在保存对话框取消
+      message.success(`日志包已导出：${path}`);
+      const status = await getLogStatus().catch(() => null);
+      if (status) setLogStatus(status);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '导出日志包失败');
+    } finally {
+      setExportingLogs(false);
+    }
+  }, [exportingLogs, message]);
+
+  const logRetentionDays = normalizeLogRetentionDays(
+    logStatus?.retentionDays ?? DEFAULT_LOG_RETENTION_DAYS,
+  );
+  const logMaxBytes = logStatus?.maxTotalBytes ?? LOG_MAX_TOTAL_BYTES;
 
   const handleOpenLink = useCallback(
     async (url: string) => {
@@ -183,12 +257,70 @@ export function AboutModal({
           </div>
         </section>
 
+        <section className="about-section" aria-label="日志与反馈">
+          <div className="about-section-title">日志与反馈</div>
+          <p className="about-log-desc">
+            本地日志记录打印失败、文档解析异常、更新检查等关键节点，方便在无法提供测试文件时定位问题。日志只保存在本机、不会上传；不包含文档内容，但会记录文件名与错误信息。
+          </p>
+          <div className="about-log-field">
+            <div className="about-log-field-head">
+              <span className="about-log-label">保留时长</span>
+              <span className="about-log-hint">
+                超过保留时长或日志总量达到 {formatLogBytes(logMaxBytes)} 时，自动清理最旧的记录
+              </span>
+            </div>
+            <div
+              className="setting-segmented four-cols about-log-segmented"
+              role="group"
+              aria-label="日志保留时长"
+            >
+              {(logStatus?.retentionOptions ?? [...LOG_RETENTION_OPTIONS]).map((days) => (
+                <button
+                  key={days}
+                  type="button"
+                  className={`seg-btn ${logRetentionDays === days ? 'active' : ''}`}
+                  disabled={!logStatus || logBusy}
+                  aria-pressed={logRetentionDays === days}
+                  onClick={() => void handleSelectLogRetention(days)}
+                >
+                  {describeLogRetention(days)}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="about-log-usage">
+            <span className="about-log-usage-main">
+              <HardDrive size={13} />
+              已占用 {formatLogBytes(logStatus?.totalBytes ?? 0)} / {formatLogBytes(logMaxBytes)} ·{' '}
+              {logStatus?.fileCount ?? 0} 个文件
+            </span>
+            {logStatus?.directory ? (
+              <span className="about-log-path" title={logStatus.directory}>
+                {logStatus.directory}
+              </span>
+            ) : null}
+          </div>
+          <div className="about-feedback-actions">
+            <Button
+              icon={<Download size={14} />}
+              loading={exportingLogs}
+              disabled={!logStatus}
+              onClick={() => void handleExportLogs()}
+            >
+              导出日志包
+            </Button>
+            <span className="about-log-export-hint">
+              导出为 zip：日志文件 + 版本与环境诊断信息，可直接作为附件提交到 Issue
+            </span>
+          </div>
+        </section>
+
         <section className="about-section" aria-label="本地与联网">
           <div className="about-section-title">本地与联网</div>
           <ul className="about-fact-list">
             <li>
               <Lock size={14} />
-              <span>不采集遥测与使用统计；打印队列只驻留内存，应用退出即清空。</span>
+              <span>不采集遥测与使用统计；打印队列只驻留内存，应用退出即清空。本地运行日志仅保存在本机，可在上方「日志与反馈」中查看占用、调整保留时长或导出。</span>
             </li>
             <li>
               <ShieldCheck size={14} />

@@ -6,12 +6,30 @@ import { App as AntdApp } from 'antd';
 import { AboutModal } from './AboutModal';
 import { ABOUT_LINKS, LICENSE_SUMMARY } from '../../domain/about';
 
+const sampleLogStatus = {
+  retentionDays: 30,
+  retentionOptions: [14, 30, 90, 180],
+  totalBytes: 2 * 1024 * 1024,
+  maxTotalBytes: 50 * 1024 * 1024,
+  maxFileBytes: 4 * 1024 * 1024,
+  fileCount: 3,
+  directory: 'C:\\Users\\demo\\AppData\\Local\\com.ws1993.printassist\\logs',
+};
+
 const mocks = vi.hoisted(() => ({
   openExternalUrl: vi.fn(async (_url: string) => undefined),
+  getLogStatus: vi.fn(async (): Promise<typeof sampleLogStatus | null> => null),
+  setLogRetentionDays: vi.fn(
+    async (_days: number): Promise<typeof sampleLogStatus> => sampleLogStatus,
+  ),
+  exportLogBundle: vi.fn(async (): Promise<string | null> => null),
 }));
 
 vi.mock('../../api/nativeBridge', () => ({
   openExternalUrl: mocks.openExternalUrl,
+  getLogStatus: mocks.getLogStatus,
+  setLogRetentionDays: mocks.setLogRetentionDays,
+  exportLogBundle: mocks.exportLogBundle,
 }));
 
 const writeText = vi.fn(async (_text: string) => undefined);
@@ -54,6 +72,12 @@ beforeEach(() => {
   });
   mocks.openExternalUrl.mockClear();
   writeText.mockClear();
+  mocks.getLogStatus.mockReset();
+  mocks.getLogStatus.mockResolvedValue(sampleLogStatus);
+  mocks.setLogRetentionDays.mockReset();
+  mocks.setLogRetentionDays.mockResolvedValue(sampleLogStatus);
+  mocks.exportLogBundle.mockReset();
+  mocks.exportLogBundle.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -104,5 +128,65 @@ describe('关于弹窗', () => {
     await renderModal(onCheckUpdate);
     fireEvent.click(screen.getByRole('button', { name: /检查更新/ }));
     expect(onCheckUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it('日志与反馈区展示保留时长四档与当前占用', async () => {
+    await renderModal();
+    await waitFor(() => {
+      expect(mocks.getLogStatus).toHaveBeenCalled();
+    });
+    for (const days of [14, 30, 90, 180]) {
+      expect(screen.getByRole('button', { name: `${days} 天` })).toBeTruthy();
+    }
+    await waitFor(() => {
+      expect(screen.getByText(/已占用 2\.0 MB \/ 50 MB/)).toBeTruthy();
+    });
+    expect(screen.getByText(/3 个文件/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /导出日志包/ })).toBeTruthy();
+  });
+
+  it('切换日志保留时长会调用后端并回显新选中项', async () => {
+    await renderModal();
+    await waitFor(() => {
+      expect(mocks.getLogStatus).toHaveBeenCalled();
+    });
+    mocks.setLogRetentionDays.mockResolvedValue({ ...sampleLogStatus, retentionDays: 90 });
+    fireEvent.click(screen.getByRole('button', { name: '90 天' }));
+    await waitFor(() => {
+      expect(mocks.setLogRetentionDays).toHaveBeenCalledWith(90);
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: '90 天' }).getAttribute('aria-pressed'),
+      ).toBe('true');
+    });
+  });
+
+  it('导出日志包调用后端并反馈导出路径', async () => {
+    await renderModal();
+    await waitFor(() => {
+      expect(mocks.getLogStatus).toHaveBeenCalled();
+    });
+    mocks.exportLogBundle.mockResolvedValue('D:\\logs\\PrintAssist-logs.zip');
+    fireEvent.click(screen.getByRole('button', { name: /导出日志包/ }));
+    await waitFor(() => {
+      expect(mocks.exportLogBundle).toHaveBeenCalledTimes(1);
+    });
+    await waitFor(() => {
+      expect(screen.getByText(/日志包已导出/)).toBeTruthy();
+    });
+  });
+
+  it('用户在保存对话框取消导出时不报错', async () => {
+    await renderModal();
+    await waitFor(() => {
+      expect(mocks.getLogStatus).toHaveBeenCalled();
+    });
+    mocks.exportLogBundle.mockResolvedValue(null);
+    fireEvent.click(screen.getByRole('button', { name: /导出日志包/ }));
+    await waitFor(() => {
+      expect(mocks.exportLogBundle).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.queryByText(/日志包已导出/)).toBeNull();
   });
 });

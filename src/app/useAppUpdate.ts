@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { checkForAppUpdate, isTauriRuntime } from '../api/nativeBridge';
 import { getProxyConfig, type ProxySettings } from '../domain/proxySettings';
 import type { UpdateInfo } from '../features/update/UpdateModal';
+import { logWarn } from './logger';
 
 export interface UseAppUpdateOptions {
   proxySettings: ProxySettings;
@@ -34,6 +35,7 @@ export function useAppUpdate({ proxySettings }: UseAppUpdateOptions) {
       }
       promptInstallUpdate(updateInfo);
     } catch (error) {
+      logWarn('update', silent ? '启动时检查更新失败' : '检查更新失败', error);
       if (!silent) message.error(error instanceof Error ? error.message : '检查更新失败');
     }
   };

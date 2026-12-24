@@ -15,6 +15,7 @@ import {
   type ProxyConfigPayload,
   type UpdateDownloadProgress,
 } from '../../api/nativeBridge';
+import { logError } from '../../app/logger';
 import { ReleaseNotes } from './ReleaseNotes';
 
 const { Text } = Typography;
@@ -93,6 +94,7 @@ export function UpdateModal({ open, updateInfo, proxyConfig, onClose }: UpdateMo
     try {
       await downloadAndInstallUpdate(updateInfo.downloadUrl, proxyConfig);
     } catch (error) {
+      logError('update', '下载更新失败', error);
       if (mountedRef.current) {
         setDownloadState('error');
         setErrorMessage(error instanceof Error ? error.message : '下载更新失败');

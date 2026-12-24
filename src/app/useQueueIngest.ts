@@ -14,6 +14,7 @@ import {
 import type { QueueItem } from '../domain/queueTypes';
 import type { QueueAction } from '../features/queue/queueReducer';
 import { PageRenderScheduler } from '../features/settings/pageRenderScheduler';
+import { logError, logInfo, logWarn } from './logger';
 
 export interface UseQueueIngestOptions {
   items: QueueItem[];
@@ -35,6 +36,7 @@ export function useQueueIngest({ items, dispatch }: UseQueueIngestOptions) {
       // 先取文件时间再入队：时间排序一次到位，不会先入队再跳动。
       const times = await probeFileTimes(paths);
       dispatch({ type: 'append_files', paths, times });
+      logInfo('queue', `添加 ${paths.length} 个文件到队列`);
       message.success(`已追加 ${paths.length} 个文件`);
     },
     [dispatch, message],
@@ -63,6 +65,7 @@ export function useQueueIngest({ items, dispatch }: UseQueueIngestOptions) {
             }
             await appendPaths(expanded);
           } catch (error) {
+            logError('queue', '处理拖放文件失败', error);
             message.error(error instanceof Error ? error.message : '处理拖放文件失败');
           }
         })();
@@ -103,8 +106,8 @@ export function useQueueIngest({ items, dispatch }: UseQueueIngestOptions) {
               pageRangeSupported,
             });
           }
-        } catch {
-          // ignore
+        } catch (error) {
+          logWarn('probe', `文档信息探测失败：${item.fileName}`, error);
         }
       }).promise;
     }
@@ -114,6 +117,7 @@ export function useQueueIngest({ items, dispatch }: UseQueueIngestOptions) {
     try {
       await appendPaths(await pickFiles());
     } catch (error) {
+      logError('queue', '选择文件失败', error);
       message.error(error instanceof Error ? error.message : '选择文件失败');
     }
   };
@@ -122,6 +126,7 @@ export function useQueueIngest({ items, dispatch }: UseQueueIngestOptions) {
     try {
       await appendPaths(await pickFolderFiles());
     } catch (error) {
+      logError('queue', '选择文件夹失败', error);
       message.error(error instanceof Error ? error.message : '选择文件夹失败');
     }
   };

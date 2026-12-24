@@ -2,6 +2,7 @@ import { App as AntdApp } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { listSystemPrinters } from '../api/nativeBridge';
+import { logError } from './logger';
 import {
   evaluateSettingAvailability,
   sanitizeSettingsForPrinter,
@@ -71,6 +72,7 @@ export function usePrinterSelection({
         message.success(`设备已刷新，共发现 ${nextPrinters.length} 台打印机`);
       }
     } catch (error) {
+      logError('printer', '读取系统打印机列表失败', error);
       message.error(error instanceof Error ? error.message : '读取系统打印机失败');
     } finally {
       setLoadingPrinters(false);
