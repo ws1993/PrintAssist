@@ -25,6 +25,15 @@ jobs:
         with:
           toolchain: 1.97.1
           components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+          key: ci
+      - name: Cache PDFium runtime DLL
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/resources/pdfium.dll
+          key: pdfium-${{ runner.os }}-${{ hashFiles('scripts/fetch-pdfium.mjs') }}
       - name: Install frontend dependencies
         run: npm ci
       - name: Check changelog sync

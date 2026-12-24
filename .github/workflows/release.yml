@@ -20,6 +20,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.97.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+          key: release
+      - name: Cache PDFium runtime DLL
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/resources/pdfium.dll
+          key: pdfium-${{ runner.os }}-${{ hashFiles('scripts/fetch-pdfium.mjs') }}
       - name: Install frontend dependencies
         run: npm ci
       - name: Build frontend
