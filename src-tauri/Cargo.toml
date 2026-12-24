@@ -29,6 +29,7 @@ futures-util = "0.3"
 tokio = { version = "1", features = ["time"] }
 open = "5"
 lopdf = "0.34"
+png = "0.17"
 pulldown-cmark = { version = "=0.13.6", default-features = false, features = ["html"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 flate2 = "1"

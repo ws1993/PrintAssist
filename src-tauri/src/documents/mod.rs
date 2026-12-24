@@ -17,6 +17,8 @@ pub mod pdf_print;
 #[cfg(windows)]
 pub mod pdf_raster_d2d;
 #[cfg(windows)]
+pub mod pdfium;
+#[cfg(windows)]
 pub mod print_shell;
 
 use serde::{Deserialize, Serialize};

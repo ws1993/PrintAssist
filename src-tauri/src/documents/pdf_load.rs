@@ -108,6 +108,19 @@ pub fn count_pdf_pages(path: &Path) -> Result<PdfPageCount, String> {
 /// count, never a document, so page-range extraction must stay disabled.
 #[cfg(windows)]
 fn page_count_fallback(path: &Path, lenient_error: String) -> Result<PdfPageCount, String> {
+    if super::pdfium::is_available() {
+        match super::pdfium::count_pages(path) {
+            Ok(pages) if pages > 0 => {
+                return Ok(PdfPageCount {
+                    pages,
+                    page_range_supported: false,
+                });
+            }
+            Ok(_) => return Err("PDF 不含任何页面".to_string()),
+            Err(_) => {}
+        }
+    }
+
     match winrt_page_count(path) {
         Ok(pages) if pages > 0 => Ok(PdfPageCount {
             pages,

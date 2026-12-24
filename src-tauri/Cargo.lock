@@ -3025,6 +3025,7 @@ dependencies = [
  "futures-util",
  "lopdf",
  "open",
+ "png 0.17.16",
  "pulldown-cmark",
  "reqwest",
  "serde",

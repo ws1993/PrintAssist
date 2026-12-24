@@ -59,6 +59,38 @@ pub fn print_pdf_to_printer(
     let target_dpi =
         choose_render_dpi(query_printer_logical_dpi(printer_name).unwrap_or(MAX_RENDER_DPI));
     let absolute_path = canonicalize_existing_path(file_path)?;
+
+    if super::pdfium::is_available() {
+        return super::pdfium::render_selected_pages_streaming(
+            &absolute_path,
+            selected_pages,
+            target_dpi,
+            MAX_RENDER_EDGE_PX,
+            |page_count, render_one| {
+                let pages_to_print = resolve_pages_to_print(page_count, selected_pages)?;
+                print_page_stream(
+                    pages_to_print.len(),
+                    |stream_index| {
+                        let page_number = pages_to_print[stream_index];
+                        let mut decoded = render_one(page_number)
+                            .map_err(|error| format!("渲染第 {page_number} 页失败：{error}"))?;
+                        if color_mode == PrintColorMode::Monochrome {
+                            decoded.to_monochrome_in_place();
+                        }
+                        Ok(Cow::Owned(decoded))
+                    },
+                    printer_name,
+                    copies,
+                    sides,
+                    color_mode,
+                    paper_source,
+                    scale_mode,
+                    handout,
+                )
+            },
+        );
+    }
+
     let path_text = absolute_path
         .to_string_lossy()
         .trim_start_matches(r"\\?\")
@@ -146,6 +178,27 @@ pub fn render_pdf_pages_in_process(
     target_dpi: u32,
 ) -> Result<Vec<DecodedImage>, String> {
     let absolute_path = canonicalize_existing_path(file_path)?;
+
+    if super::pdfium::is_available() {
+        let mut pages = Vec::new();
+        super::pdfium::render_selected_pages_streaming(
+            &absolute_path,
+            None,
+            target_dpi,
+            MAX_RENDER_EDGE_PX,
+            |page_count, render_one| {
+                pages.reserve(page_count as usize);
+                for page_number in 1..=page_count {
+                    let decoded = render_one(page_number)
+                        .map_err(|error| format!("渲染第 {page_number} 页失败：{error}"))?;
+                    pages.push(decoded);
+                }
+                Ok(())
+            },
+        )?;
+        return Ok(pages);
+    }
+
     let path_text = absolute_path
         .to_string_lossy()
         .trim_start_matches(r"\\?\")

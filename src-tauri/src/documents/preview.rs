@@ -254,16 +254,24 @@ pub(crate) fn preview_cache_root_dir() -> PathBuf {
     if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
         let base = PathBuf::from(local_app_data);
         if !base.as_os_str().is_empty() {
-            return base.join("PrintAssist").join("preview-cache-v2");
+            return base.join("PrintAssist").join("preview-cache-v3");
         }
     }
-    std::env::temp_dir().join("printassist-document-preview-v2")
+    std::env::temp_dir().join("printassist-document-preview-v3")
 }
 
 fn cleanup_stale_preview_files() {
-    // Clean legacy v1 temp folder unconditionally for expired files.
-    let legacy_dir = std::env::temp_dir().join("printassist-document-preview-v1");
-    let _ = fs::remove_dir_all(legacy_dir);
+    // Clean legacy v1/v2 preview caches (v2 stored WinRT renders that could miss PDF seals).
+    let legacy_v1 = std::env::temp_dir().join("printassist-document-preview-v1");
+    let _ = fs::remove_dir_all(legacy_v1);
+    let legacy_v2_temp = std::env::temp_dir().join("printassist-document-preview-v2");
+    let _ = fs::remove_dir_all(legacy_v2_temp);
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+        let base = PathBuf::from(local_app_data);
+        if !base.as_os_str().is_empty() {
+            let _ = fs::remove_dir_all(base.join("PrintAssist").join("preview-cache-v2"));
+        }
+    }
 
     let root = preview_cache_root_dir();
     let mut candidates: Vec<(PathBuf, SystemTime, u64)> = Vec::new();
@@ -646,7 +654,7 @@ mod winrt_preview {
         };
         let png_cache = page_bitmap_cache_path(&doc_key, page_number, max_edge);
 
-        // 1. Persistent disk PNG bitmap hit: avoids WinRT + PDF load altogether (<2 ms).
+        // 1. Persistent disk PNG bitmap hit: avoids PDF load altogether (<2 ms).
         if let Ok(cached_png) = fs::read(&png_cache) {
             if let Some((width, height)) = read_png_ihdr_dimensions(&cached_png) {
                 return Ok(RenderedPreviewPage {
@@ -658,7 +666,35 @@ mod winrt_preview {
             }
         }
 
-        // 2. Reuse cached WinRT PdfDocument handle so scrolling 100 pages loads the PDF once.
+        // 2. Prefer PDFium so preview renders electronic signatures/stamps identically to print.
+        if crate::documents::pdfium::is_available() {
+            let (width, height, png) = crate::documents::pdfium::render_preview_page_png(
+                &canonical,
+                page_number,
+                max_edge,
+            )?;
+            if let Some(parent) = png_cache.parent() {
+                if fs::create_dir_all(parent).is_ok() {
+                    let tmp_path = png_cache.with_extension(format!(
+                        "tmp-{}-{}",
+                        std::process::id(),
+                        page_number
+                    ));
+                    if fs::write(&tmp_path, &png).is_ok() {
+                        let _ = fs::rename(&tmp_path, &png_cache);
+                        let _ = fs::remove_file(&tmp_path);
+                    }
+                }
+            }
+            return Ok(RenderedPreviewPage {
+                page_number,
+                width,
+                height,
+                png_base64: encode_base64(&png),
+            });
+        }
+
+        // 3. Fallback: Reuse cached WinRT PdfDocument handle when PDFium DLL is unavailable.
         let _apartment = ComApartment::enter()?;
         let document = load_or_get_pdf_document(&canonical, &doc_key)?;
         let page_count = document
