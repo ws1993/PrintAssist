@@ -41,6 +41,8 @@ jobs:
         run: npm test
       - name: Build frontend
         run: npm run build
+      - name: Fetch PDFium runtime DLL
+        run: npm run pdfium:fetch
       - name: Rust fmt
         run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
       - name: Rust test

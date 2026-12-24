@@ -24,6 +24,8 @@ jobs:
         run: npm ci
       - name: Build frontend
         run: npm run build
+      - name: Fetch PDFium runtime DLL
+        run: npm run pdfium:fetch
       - name: Build Windows installer
         run: npm run tauri:build
       - name: Extract release notes from CHANGELOG
