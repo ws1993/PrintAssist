@@ -293,15 +293,13 @@ describe('页面缩放与 Excel 排版', () => {
     expect(mergePrintSettings(globalSettings, {}).pageScaleMode).toBe('fit');
   });
 
-  it('图片与未识别类型禁用页面缩放，PDF、Office、Markdown 与纯文本可用', () => {
-    for (const kind of ['pdf', 'word', 'excel', 'powerpoint', 'markdown', 'text']) {
+  it('仅未识别类型禁用页面缩放，PDF、Office、Markdown、纯文本与图片均可用', () => {
+    for (const kind of ['pdf', 'word', 'excel', 'powerpoint', 'markdown', 'text', 'image']) {
       expect(resolvePageScaleAvailability(kind).enabled).toBe(true);
     }
-    for (const kind of ['image', 'unknown']) {
-      const availability = resolvePageScaleAvailability(kind);
-      expect(availability.enabled).toBe(false);
-      expect(availability.reason).toBeTruthy();
-    }
+    const unknown = resolvePageScaleAvailability('unknown');
+    expect(unknown.enabled).toBe(false);
+    expect(unknown.reason).toBeTruthy();
   });
 
   it('仅 Excel 支持源文档级排版选项', () => {

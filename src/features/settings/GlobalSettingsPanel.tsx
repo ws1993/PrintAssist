@@ -510,12 +510,12 @@ export function GlobalSettingsPanel({
                         {
                           value: 'actual',
                           label: '实际大小',
-                          title: '按文档原尺寸 1:1 输出（仅 PDF / Office）',
+                          title: '按原尺寸 1:1 输出（图片按 DPI 元数据，缺失时按 96 DPI）',
                         },
                         {
                           value: 'shrink',
                           label: '仅缩小',
-                          title: '原尺寸优先，仅超幅页面等比缩小（仅 PDF / Office）',
+                          title: '原尺寸优先，仅超出纸张的页面等比缩小',
                         },
                       ] as const
                     ).map((option) => (
@@ -534,7 +534,7 @@ export function GlobalSettingsPanel({
                   </div>
                   {settings.pageScaleMode !== 'fit' && (
                     <span className="field-hint">
-                      对 PDF / Office 生效，图片默认按适合页面输出
+                      PDF / Office 按文档物理尺寸，图片按 DPI 元数据（缺失按 96 DPI）
                     </span>
                   )}
                 </div>

@@ -310,7 +310,7 @@ export function BatchSettingsPopover({
 
       {/* 页面缩放 */}
       <div className="batch-pop-section">
-        <div className="batch-pop-label">页面缩放（仅 PDF / Office）</div>
+        <div className="batch-pop-label">页面缩放</div>
         <div className="batch-pop-btns">
           {(
             [
@@ -336,7 +336,7 @@ export function BatchSettingsPopover({
                 }
                 if (applicableIds.length < targetIds.length) {
                   message.warning(
-                    `${targetIds.length - applicableIds.length} 个图片/文本文件不支持页面缩放，已跳过`,
+                    `${targetIds.length - applicableIds.length} 个文件不支持页面缩放，已跳过`,
                   );
                 }
                 onBatchUpdateOverride(applicableIds, {

@@ -515,16 +515,10 @@ export interface PageScaleAvailability {
 /**
  * 页面缩放模式可用性：
  * - PDF、Office、Markdown 与纯文本走 PDF 物理尺寸渲染链路，可精确执行 1:1 实际大小 / 仅缩小；
- * - 图片缺少可靠的物理打印 DPI，统一按「适合页面」输出；
+ * - 图片按自身 DPI 元数据换算物理尺寸（元数据缺失或非法时按 96 DPI），同样支持实际大小 / 仅缩小；
  * - 未识别类型无法打印。
  */
 export function resolvePageScaleAvailability(kind?: string): PageScaleAvailability {
-  if (kind === 'image') {
-    return {
-      enabled: false,
-      reason: '图片默认按适合页面最大化输出，不支持实际大小缩放',
-    };
-  }
   if (kind === 'unknown') {
     return {
       enabled: false,
