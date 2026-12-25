@@ -22,8 +22,8 @@ pub struct DecodedImage {
     pub height: u32,
     /// BGRA8 pixels, row-major, top-down.
     pub pixels: Vec<u8>,
-    /// Physical page size in inches `(width, height)` when known (e.g. from PDF page DIPs).
-    /// Images leave this as `None` so they always use printable-area Fit scaling.
+    /// Physical page size in inches `(width, height)` when known (e.g. from PDF page DIPs,
+    /// or derived from an image's DPI metadata). `None` falls back to printable-area Fit.
     pub physical_size_inches: Option<(f64, f64)>,
 }
 
@@ -89,7 +89,8 @@ pub fn decode_image_bgra(file_path: &Path) -> Result<DecodedImage, String> {
                 .map_err(|error| format!("转换图片像素格式失败：{error}"))?
         };
 
-        let oriented = apply_exif_orientation_if_present(&factory, &converted, &frame)?;
+        let orientation = read_exif_orientation(&frame).unwrap_or(1);
+        let oriented = apply_exif_orientation(&factory, &converted, orientation)?;
 
         let mut width = 0_u32;
         let mut height = 0_u32;
@@ -116,11 +117,21 @@ pub fn decode_image_bgra(file_path: &Path) -> Result<DecodedImage, String> {
                 .map_err(|error| format!("读取图片像素失败：{error}"))?;
         }
 
+        // 图片的「实际大小」按 DPI 元数据换算物理尺寸；EXIF 旋转 90°/270° 时，
+        // 像素宽高已被交换，DPI 的横纵轴也要跟着交换。
+        let (dpi_x, dpi_y) = read_frame_resolution(&frame);
+        let (dpi_x, dpi_y) = if orientation_swaps_axes(orientation) {
+            (dpi_y, dpi_x)
+        } else {
+            (dpi_x, dpi_y)
+        };
+        let physical_size_inches = Some(physical_size_inches_from_dpi(width, height, dpi_x, dpi_y));
+
         Ok(DecodedImage {
             width,
             height,
             pixels,
-            physical_size_inches: None,
+            physical_size_inches,
         })
     })();
 
@@ -132,12 +143,11 @@ pub fn decode_image_bgra(file_path: &Path) -> Result<DecodedImage, String> {
     result
 }
 
-fn apply_exif_orientation_if_present(
+fn apply_exif_orientation(
     factory: &IWICImagingFactory,
     source: &IWICBitmapSource,
-    frame: &IWICBitmapFrameDecode,
+    orientation: u16,
 ) -> Result<IWICBitmapSource, String> {
-    let orientation = read_exif_orientation(frame).unwrap_or(1);
     if orientation <= 1 {
         return Ok(source.clone());
     }
@@ -192,4 +202,44 @@ fn read_exif_orientation(frame: &IWICBitmapFrameDecode) -> Option<u16> {
             None
         }
     }
+}
+
+/// Windows 图片默认按 96 DPI（1 像素 = 1/96 英寸）解释物理大小。
+pub(super) const DEFAULT_IMAGE_DPI: f64 = 96.0;
+
+/// 把像素尺寸与 DPI 元数据换算成物理尺寸（英寸）。
+///
+/// DPI 缺失（非有限值 / 0 / 明显异常）时回退到 96 DPI，保证「实际大小」始终有确定含义。
+pub(super) fn physical_size_inches_from_dpi(
+    width: u32,
+    height: u32,
+    dpi_x: f64,
+    dpi_y: f64,
+) -> (f64, f64) {
+    (
+        f64::from(width.max(1)) / sanitize_dpi(dpi_x),
+        f64::from(height.max(1)) / sanitize_dpi(dpi_y),
+    )
+}
+
+fn sanitize_dpi(dpi: f64) -> f64 {
+    if dpi.is_finite() && (1.0..=10_000.0).contains(&dpi) {
+        dpi
+    } else {
+        DEFAULT_IMAGE_DPI
+    }
+}
+
+fn read_frame_resolution(frame: &IWICBitmapFrameDecode) -> (f64, f64) {
+    let mut dpi_x = 0.0_f64;
+    let mut dpi_y = 0.0_f64;
+    match unsafe { frame.GetResolution(&mut dpi_x, &mut dpi_y) } {
+        Ok(()) => (dpi_x, dpi_y),
+        Err(_) => (DEFAULT_IMAGE_DPI, DEFAULT_IMAGE_DPI),
+    }
+}
+
+/// EXIF 方向 5~8 表示旋转了 90°/270°，宽高与 DPI 横纵轴都要交换。
+fn orientation_swaps_axes(orientation: u16) -> bool {
+    matches!(orientation, 5..=8)
 }

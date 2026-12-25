@@ -119,6 +119,7 @@ fn print_item_windows(
             sides,
             color_mode,
             paper_source,
+            scale_mode,
         ),
 
         DocumentKind::Pdf => {

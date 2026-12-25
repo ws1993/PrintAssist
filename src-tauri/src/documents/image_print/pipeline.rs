@@ -26,6 +26,7 @@ pub fn print_image_to_printer(
     sides: PrintSides,
     color_mode: PrintColorMode,
     paper_source: Option<u16>,
+    scale_mode: PageScaleMode,
 ) -> Result<(), String> {
     if !file_path.exists() {
         return Err(format!("文件不存在：{}", file_path.display()));
@@ -45,7 +46,7 @@ pub fn print_image_to_printer(
         sides,
         color_mode,
         paper_source,
-        PageScaleMode::Fit,
+        scale_mode,
         false,
     )
 }

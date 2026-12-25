@@ -9,6 +9,7 @@ use windows::Win32::Graphics::Gdi::{
 
 use crate::documents::{PageScaleMode, PrintColorMode, PrintSides};
 
+use super::decode::physical_size_inches_from_dpi;
 use super::devmode::{
     set_color_from_mode, set_duplex_from_sides, set_page_orientation_from_content,
 };
@@ -59,8 +60,40 @@ fn rejects_missing_image_file() {
         PrintSides::Simplex,
         PrintColorMode::Monochrome,
         None,
+        PageScaleMode::Fit,
     );
     assert!(result.is_err());
+}
+
+#[test]
+fn image_physical_size_uses_dpi_metadata() {
+    // 300 DPI 的 A4 扫描件：2480 x 3508 像素 → 210mm x 297mm
+    let (width_in, height_in) = physical_size_inches_from_dpi(2480, 3508, 300.0, 300.0);
+    assert!((width_in - 210.0 / 25.4).abs() < 0.01, "width={width_in}");
+    assert!(
+        (height_in - 297.0 / 25.4).abs() < 0.01,
+        "height={height_in}"
+    );
+}
+
+#[test]
+fn image_physical_size_falls_back_to_96_dpi_when_metadata_invalid() {
+    // 0 / NaN / 负数 / 离谱值都回退到 96 DPI：960 x 480 → 10 x 5 英寸
+    for (dpi_x, dpi_y) in [(0.0, f64::NAN), (-300.0, 1e9)] {
+        let (width_in, height_in) = physical_size_inches_from_dpi(960, 480, dpi_x, dpi_y);
+        assert!((width_in - 10.0).abs() < 0.001, "width={width_in}");
+        assert!((height_in - 5.0).abs() < 0.001, "height={height_in}");
+    }
+}
+
+#[test]
+fn actual_mode_places_300dpi_image_1to1_on_a4_paper() {
+    let metrics = a4_metrics_with_margins();
+    let a4_inches = physical_size_inches_from_dpi(2480, 3508, 300.0, 300.0);
+    let rect =
+        compute_page_destination_rect(metrics, 2480, 3508, Some(a4_inches), PageScaleMode::Actual);
+    assert_eq!(rect.right - rect.left, 2480);
+    assert_eq!(rect.bottom - rect.top, 3508);
 }
 
 #[test]
