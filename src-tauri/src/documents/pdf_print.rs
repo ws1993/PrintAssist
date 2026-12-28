@@ -48,6 +48,7 @@ pub fn print_pdf_to_printer(
     scale_mode: crate::documents::PageScaleMode,
     handout: bool,
     selected_pages: Option<&[u32]>,
+    password: Option<&str>,
 ) -> Result<(), String> {
     if !file_path.exists() {
         return Err(format!("文件不存在：{}", file_path.display()));
@@ -66,6 +67,7 @@ pub fn print_pdf_to_printer(
             selected_pages,
             target_dpi,
             MAX_RENDER_EDGE_PX,
+            password,
             |page_count, render_one| {
                 let pages_to_print = resolve_pages_to_print(page_count, selected_pages)?;
                 print_page_stream(
@@ -88,6 +90,14 @@ pub fn print_pdf_to_printer(
                     handout,
                 )
             },
+        );
+    }
+
+    // 带打开密码的 PDF 只能由内置 PDFium 解密渲染；WinRT 兜底不支持传入密码，
+    // 明确拒绝而不是让用户以为已经能打印。
+    if password.filter(|value| !value.is_empty()).is_some() {
+        return Err(
+            "当前环境缺少内置 PDF 渲染引擎（pdfium.dll），无法打印带打开密码的 PDF".to_string(),
         );
     }
 
@@ -186,6 +196,7 @@ pub fn render_pdf_pages_in_process(
             None,
             target_dpi,
             MAX_RENDER_EDGE_PX,
+            None,
             |page_count, render_one| {
                 pages.reserve(page_count as usize);
                 for page_number in 1..=page_count {
@@ -464,6 +475,7 @@ mod tests {
             None,
             crate::documents::PageScaleMode::Fit,
             false,
+            None,
             None,
         );
         assert!(result.is_err());

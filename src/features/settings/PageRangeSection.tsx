@@ -20,7 +20,7 @@ export interface PageRangeSectionProps {
   selectionError: string | null;
   isEmptySelection: boolean;
   previewable: boolean;
-  preparedPreview: { pdfPath: string; pageCount: number } | null;
+  preparedPreview: { pdfPath: string; pageCount: number; password?: string } | null;
   previewState: PreparedPreviewState;
   onCustomPagesToggle: (checked: boolean) => void;
   onQuickModeChange: (mode: RangeQuickMode) => void;
@@ -147,6 +147,7 @@ export function PageRangeSection({
             </div>
             <PageThumbnailGrid
               pdfPath={preparedPreview.pdfPath}
+              password={preparedPreview.password}
               pageCount={preparedPreview.pageCount}
               selectedPages={selectedPageSet}
               onTogglePage={onTogglePage}

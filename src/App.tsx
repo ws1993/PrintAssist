@@ -17,6 +17,7 @@ import { PrintQueue } from './features/queue/PrintQueue';
 import { queueReducer } from './features/queue/queueReducer';
 import { PrintSummary } from './features/results/PrintSummary';
 import { FileSettingsDrawer } from './features/settings/FileSettingsDrawer';
+import { PdfPasswordPromptProvider } from './features/settings/PdfPasswordPrompt';
 import { ProxySettingsPanel } from './features/settings/ProxySettingsPanel';
 import { QuickPreviewModal } from './features/settings/QuickPreviewModal';
 import { UpdateModal } from './features/update/UpdateModal';
@@ -51,7 +52,9 @@ export function App() {
       }}
     >
       <AntdApp>
-        <PrintAssistWorkbench />
+        <PdfPasswordPromptProvider>
+          <PrintAssistWorkbench />
+        </PdfPasswordPromptProvider>
       </AntdApp>
     </ConfigProvider>
   );
@@ -273,9 +276,22 @@ function PrintAssistWorkbench() {
         onPrint={(override) => {
           if (settingsItem) void printExec.executeSinglePrint(settingsItem, override);
         }}
+        onPasswordResolved={(password) => {
+          if (settingsItem) {
+            dispatch({ type: 'set_item_pdf_password', id: settingsItem.id, password });
+          }
+        }}
       />
 
-      <QuickPreviewModal item={previewItem} onClose={() => setPreviewItemId(null)} />
+      <QuickPreviewModal
+        item={previewItem}
+        onClose={() => setPreviewItemId(null)}
+        onPasswordResolved={(password) => {
+          if (previewItem) {
+            dispatch({ type: 'set_item_pdf_password', id: previewItem.id, password });
+          }
+        }}
+      />
 
       <Modal
         title="代理设置"

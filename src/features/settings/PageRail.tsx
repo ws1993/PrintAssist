@@ -11,6 +11,8 @@ type PageImageLoader = ReturnType<typeof usePageImageLoader>;
 
 export interface PageRailProps {
   pdfPath: string;
+  /** 打开加密 PDF 所需的密码。 */
+  password?: string | null;
   pageCount: number;
   /** 当前大图页码，用于高亮与自动跟随。 */
   pageNumber: number;
@@ -88,6 +90,7 @@ function RailThumb({ pageNumber, active, loader, onSelectPage }: RailThumbProps)
  */
 export function PageRail({
   pdfPath,
+  password,
   pageCount,
   pageNumber,
   open,
@@ -98,6 +101,7 @@ export function PageRail({
     pdfPath,
     RAIL_THUMBNAIL_MAX_EDGE,
     RAIL_THUMBNAIL_CACHE_SIZE,
+    password,
   );
   const listRef = useRef<HTMLDivElement | null>(null);
   const slotRefs = useRef(new Map<number, HTMLDivElement>());

@@ -766,7 +766,10 @@ pub struct DocumentProbeResult {
 }
 
 #[tauri::command]
-pub async fn probe_document_info(path: String) -> Result<DocumentProbeResult, String> {
+pub async fn probe_document_info(
+    path: String,
+    password: Option<String>,
+) -> Result<DocumentProbeResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         // 授权校验必须先于任何文件系统访问：一旦先 exists() 再判定，
         // 探测接口本身就成了文件存在性侧信道。
@@ -788,13 +791,20 @@ pub async fn probe_document_info(path: String) -> Result<DocumentProbeResult, St
             .unwrap_or("")
             .to_lowercase();
 
-        // 1. PDF page count via the shared lenient loader
+        // 1. PDF page count via the shared lenient loader.
+        //    密码问题必须冒泡给前端（触发密码输入框），其它解析失败保持原有「待测」行为。
         if ext == "pdf" {
-            if let Ok(count) = crate::documents::pdf_load::count_pdf_pages(p) {
-                return Ok(DocumentProbeResult {
-                    page_count: Some(count.pages),
-                    page_range_supported: Some(count.page_range_supported),
-                });
+            match crate::documents::pdf_load::count_pdf_pages(p, password.as_deref()) {
+                Ok(count) => {
+                    return Ok(DocumentProbeResult {
+                        page_count: Some(count.pages),
+                        page_range_supported: Some(count.page_range_supported),
+                    });
+                }
+                Err(error) if crate::documents::pdf_load::is_password_error(&error) => {
+                    return Err(error);
+                }
+                Err(_) => {}
             }
         }
 

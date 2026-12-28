@@ -29,6 +29,7 @@ export type QueueAction =
       pageCount: number | null;
       pageRangeSupported?: boolean | null;
     }
+  | { type: 'set_item_pdf_password'; id: string; password: string | null }
   | { type: 'apply_sort'; rule: QueueSortRule }
   | { type: 'reorder_item'; id: string; toIndex: number }
   | { type: 'begin_print'; ids: string[] }
@@ -233,6 +234,16 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
         ),
       };
     }
+
+    case 'set_item_pdf_password':
+      return {
+        ...state,
+        items: state.items.map((item) =>
+          item.id === action.id && (item.pdfPassword ?? null) !== action.password
+            ? { ...item, pdfPassword: action.password }
+            : item,
+        ),
+      };
 
     case 'set_item_status':
 

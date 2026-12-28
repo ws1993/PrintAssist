@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RenderedDocumentPreviewPage } from '../../api/nativeBridge';
 import { renderDocumentPreviewPage } from '../../api/nativeBridge';
 import { LruCache } from '../../domain/pageSelection';
@@ -31,17 +31,21 @@ function getErrorMessage(error: unknown): string {
  * Loads pages through a four-slot scheduler. Image bytes live in the LRU while
  * React state contains only small status records, so eviction can be recovered
  * by an idle snapshot without retaining every rendered page in React state.
+ *
+ * `password` 仅用于打开加密 PDF；文档身份按「路径 + 密码」区分，密码到位后重新渲染。
  */
 export function usePageImageLoader(
   pdfPath: string,
   maxEdge: number,
   capacity: number,
+  password?: string | null,
 ): {
   getSnapshot: (pageNumber: number) => PageImageSnapshot;
   loadPage: (pageNumber: number, force?: boolean) => Promise<void>;
   retryPage: (pageNumber: number) => Promise<void>;
   releasePage: (pageNumber: number) => void;
 } {
+  const documentKey = `${pdfPath}\u0000${password ?? ''}`;
   const cacheRef = useRef<LruCache<number, RenderedDocumentPreviewPage> | null>(null);
   if (cacheRef.current === null) {
     cacheRef.current = new LruCache<number, RenderedDocumentPreviewPage>(capacity);
@@ -52,16 +56,16 @@ export function usePageImageLoader(
   const scheduler = schedulerRef.current;
   const inFlightRef = useRef(new Map<number, InFlightPage>());
   const generationRef = useRef(0);
-  const activePathRef = useRef(pdfPath);
+  const activeKeyRef = useRef(documentKey);
   const [state, setState] = useState<{
     path: string;
     pages: Map<number, PageImageState>;
-  }>(() => ({ path: pdfPath, pages: new Map() }));
+  }>(() => ({ path: documentKey, pages: new Map() }));
 
   // Invalidate synchronously when a different document is rendered. This also
   // prevents a late promise from the previous document from populating the UI.
-  if (activePathRef.current !== pdfPath) {
-    activePathRef.current = pdfPath;
+  if (activeKeyRef.current !== documentKey) {
+    activeKeyRef.current = documentKey;
     generationRef.current += 1;
     cache.clear();
     inFlightRef.current.clear();
@@ -79,11 +83,11 @@ export function usePageImageLoader(
 
   const setPageState = useCallback((pageNumber: number, nextState: PageImageState) => {
     setState((previous) => {
-      const pages = previous.path === activePathRef.current
+      const pages = previous.path === activeKeyRef.current
         ? new Map(previous.pages)
         : new Map<number, PageImageState>();
       pages.set(pageNumber, nextState);
-      return { path: activePathRef.current, pages };
+      return { path: activeKeyRef.current, pages };
     });
   }, []);
 
@@ -100,17 +104,17 @@ export function usePageImageLoader(
       const existing = inFlightRef.current.get(pageNumber);
       if (existing && !existing.cancelled) return existing.promise;
 
-      const requestPath = pdfPath;
+      const requestKey = documentKey;
       const generation = generationRef.current;
       setPageState(pageNumber, { status: 'loading' });
 
       const scheduled = scheduler.schedule(() =>
-        renderDocumentPreviewPage(requestPath, pageNumber, maxEdge),
+        renderDocumentPreviewPage(pdfPath, pageNumber, maxEdge, password ?? undefined),
       );
       let request!: InFlightPage;
       const promise = scheduled.promise
         .then((image) => {
-          if (!image || generation !== generationRef.current || activePathRef.current !== requestPath) {
+          if (!image || generation !== generationRef.current || activeKeyRef.current !== requestKey) {
             return;
           }
           // A running task may finish after its card unmounts. Publish the
@@ -122,7 +126,7 @@ export function usePageImageLoader(
           if (
             request.cancelled
             || generation !== generationRef.current
-            || activePathRef.current !== requestPath
+            || activeKeyRef.current !== requestKey
           ) {
             return;
           }
@@ -142,7 +146,7 @@ export function usePageImageLoader(
           if (!cancelledBeforeStart) return;
 
           request.cancelled = true;
-          if (generation === generationRef.current && activePathRef.current === requestPath) {
+          if (generation === generationRef.current && activeKeyRef.current === requestKey) {
             // A queued request can be discarded completely. Resetting loading
             // is essential if the same card is mounted again immediately.
             setPageState(pageNumber, { status: 'idle' });
@@ -152,7 +156,7 @@ export function usePageImageLoader(
       inFlightRef.current.set(pageNumber, request);
       return promise;
     },
-    [cache, maxEdge, pdfPath, scheduler, setPageState],
+    [cache, documentKey, maxEdge, password, pdfPath, scheduler, setPageState],
   );
 
   const releasePage = useCallback((pageNumber: number): void => {
@@ -170,7 +174,7 @@ export function usePageImageLoader(
       const image = cache.peek(pageNumber);
       if (image) return { status: 'loaded', image };
 
-      const pageState = state.path === pdfPath ? state.pages.get(pageNumber) : undefined;
+      const pageState = state.path === documentKey ? state.pages.get(pageNumber) : undefined;
       if (pageState?.status === 'error') {
         return { status: 'error', error: pageState.error };
       }
@@ -179,7 +183,7 @@ export function usePageImageLoader(
       // Consumers treat this as idle and request it again while still visible.
       return { status: 'idle' };
     },
-    [cache, pdfPath, state],
+    [cache, documentKey, state],
   );
 
   return { getSnapshot, loadPage, retryPage, releasePage };

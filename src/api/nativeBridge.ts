@@ -123,17 +123,58 @@ export interface DocumentProbeInfo {
   pageRangeSupported: boolean | null;
 }
 
-export async function probeDocumentInfo(path: string): Promise<DocumentProbeInfo> {
+/** 与后端 `pdf_load.rs` 一致的 PDF 密码错误标记。 */
+export const PDF_PASSWORD_REQUIRED = 'PDF_PASSWORD_REQUIRED';
+export const PDF_PASSWORD_INVALID = 'PDF_PASSWORD_INVALID';
+
+export type PdfPasswordErrorKind = 'required' | 'invalid';
+
+/** 识别错误是否为「需要打开密码 / 密码错误」，其余错误返回 null。 */
+export function pdfPasswordErrorKind(message: string): PdfPasswordErrorKind | null {
+  if (message.startsWith(PDF_PASSWORD_REQUIRED)) return 'required';
+  if (message.startsWith(PDF_PASSWORD_INVALID)) return 'invalid';
+  return null;
+}
+
+/** 去掉内部错误标记，得到适合直接展示给用户的文案。 */
+export function pdfErrorMessage(message: string): string {
+  for (const marker of [PDF_PASSWORD_REQUIRED, PDF_PASSWORD_INVALID]) {
+    if (message.startsWith(marker)) {
+      return message.slice(marker.length).replace(/^[:：\s]+/, '');
+    }
+  }
+  return message;
+}
+
+/** Tauri 命令失败时 reject 的是字符串，这里统一成可比较的文案。 */
+export function toErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'string') return error;
+  return String(error);
+}
+
+export async function probeDocumentInfo(
+  path: string,
+  password?: string,
+): Promise<DocumentProbeInfo> {
   if (!isTauriRuntime()) {
     return { pageCount: null, pageRangeSupported: null };
   }
   try {
-    const res = await invokeCommand<DocumentProbeResult>('probe_document_info', { path });
+    const res = await invokeCommand<DocumentProbeResult>('probe_document_info', {
+      path,
+      password: password ?? null,
+    });
     return {
       pageCount: res.page_count ?? null,
       pageRangeSupported: res.page_range_supported ?? null,
     };
-  } catch {
+  } catch (error) {
+    const message = toErrorMessage(error);
+    // 密码问题必须让调用方感知（弹密码框）；其它解析失败保持「待测」。
+    if (pdfPasswordErrorKind(message)) {
+      throw new Error(message);
+    }
     return { pageCount: null, pageRangeSupported: null };
   }
 }
@@ -194,6 +235,7 @@ export interface ExcelPreviewOptionsPayload {
 export async function prepareDocumentPreview(
   path: string,
   excelOptions?: ExcelPreviewOptionsPayload,
+  password?: string,
 ): Promise<PreparedDocumentPreview> {
   if (!isTauriRuntime()) {
     throw new Error('逐页预览需要在桌面应用中运行');
@@ -201,6 +243,9 @@ export async function prepareDocumentPreview(
   const args: Record<string, unknown> = { path };
   if (excelOptions) {
     args.excelOptions = excelOptions;
+  }
+  if (password) {
+    args.password = password;
   }
   return invokeCommand<PreparedDocumentPreview>('prepare_document_preview', args);
 }
@@ -214,6 +259,7 @@ export async function renderDocumentPreviewPage(
   pdfPath: string,
   pageNumber: number,
   maxEdge = 240,
+  password?: string,
 ): Promise<RenderedDocumentPreviewPage> {
   if (!isTauriRuntime()) {
     throw new Error('逐页预览需要在桌面应用中运行');
@@ -222,6 +268,7 @@ export async function renderDocumentPreviewPage(
     path: pdfPath,
     pageNumber,
     maxEdge,
+    password: password ?? null,
   });
 }
 

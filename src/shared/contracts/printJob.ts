@@ -34,6 +34,8 @@ export interface PrintQueueItemPayload {
   fileName: string;
   settings: ResolvedPrintSettingsPayload;
   allowAssociationFallback: boolean;
+  /** 加密 PDF 的打开密码（仅随本次请求在内存中传递，不落盘）。 */
+  password?: string;
 }
 
 export interface PrintBatchRequest {

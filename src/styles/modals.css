@@ -1032,3 +1032,31 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* PDF 打开密码输入弹窗 */
+.pdf-password-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pdf-password-summary {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-main);
+  word-break: break-all;
+}
+
+.pdf-password-error {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.pdf-password-input {
+  width: 100%;
+}
+
+.pdf-password-hint {
+  font-size: 12px;
+  line-height: 1.5;
+}

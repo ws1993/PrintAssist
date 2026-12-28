@@ -7,13 +7,34 @@
 //!
 //! 1. Re-read the bytes and retry from each `%%EOF` marker, newest first. This
 //!    yields a usable [`Document`], so page-range extraction keeps working.
-//! 2. If lopdf still cannot parse, ask WinRT `PdfDocument::PageCount`. That
-//!    only produces a page count, so callers must treat page-range extraction
-//!    as unsupported for those files instead of failing at print time.
+//! 2. If lopdf still resolves no pages (parse failure, or an encrypted PDF
+//!    whose object streams it cannot decrypt), ask PDFium for the page count
+//!    and fall back to WinRT `PdfDocument::PageCount` only if PDFium is
+//!    unavailable.
 
 use std::path::Path;
 
 use lopdf::Document;
+
+/// 可识别的 PDF 密码错误标记。前端按前缀判断是否需要弹出密码输入框，
+/// 标记后的中文文案可直接展示给用户。
+pub const PDF_PASSWORD_REQUIRED: &str = "PDF_PASSWORD_REQUIRED";
+pub const PDF_PASSWORD_INVALID: &str = "PDF_PASSWORD_INVALID";
+
+/// 判断错误信息是否属于「需要密码 / 密码错误」。
+pub fn is_password_error(message: &str) -> bool {
+    message.starts_with(PDF_PASSWORD_REQUIRED) || message.starts_with(PDF_PASSWORD_INVALID)
+}
+
+/// 去掉错误标记前缀，得到适合直接展示给用户的文案。
+pub fn password_error_display_text(message: &str) -> String {
+    for marker in [PDF_PASSWORD_REQUIRED, PDF_PASSWORD_INVALID] {
+        if let Some(rest) = message.strip_prefix(marker) {
+            return rest.trim_start_matches([':', '：', ' ']).to_string();
+        }
+    }
+    message.to_string()
+}
 
 /// How many `%%EOF` markers we are willing to retry before giving up.
 const MAX_EOF_CANDIDATES: usize = 16;
@@ -44,12 +65,18 @@ pub fn load_pdf_lenient(path: &Path) -> Result<PdfLoadOutcome, String> {
 
     let strict_error = match Document::load(path) {
         Ok(document) => {
-            return Ok(PdfLoadOutcome {
-                document,
-                recovered_at: None,
-            })
+            if !document.get_pages().is_empty() {
+                return Ok(PdfLoadOutcome {
+                    document,
+                    recovered_at: None,
+                });
+            }
+            // lopdf 不解密对象流：加密 PDF（如空用户密码 + 权限限制）容器解析成功，
+            // 但页面对象留在加密对象流里解不出来，一页也拿不到。与严格载入失败
+            // 同等对待，继续走 %%EOF 恢复与 PDFium / WinRT 兜底。
+            "PDF 不含任何页面".to_string()
         }
-        Err(error) => error,
+        Err(error) => error.to_string(),
     };
 
     let bytes = std::fs::read(path).map_err(|error| format!("读取 PDF 失败：{error}"))?;
@@ -85,9 +112,14 @@ fn eof_candidates(bytes: &[u8]) -> Vec<usize> {
     offsets
 }
 
-/// Page count for probing and preview. Falls back to WinRT when lopdf cannot
-/// parse the file at all.
-pub fn count_pdf_pages(path: &Path) -> Result<PdfPageCount, String> {
+/// Page count for probing and preview. Falls back to PDFium (then WinRT) when
+/// lopdf cannot resolve any page from the file.
+///
+/// `password` is the PDF open password entered by the user (empty/None when
+/// the file is not known to be protected). Password problems surface as the
+/// `PDF_PASSWORD_REQUIRED` / `PDF_PASSWORD_INVALID` markers so the UI can prompt.
+pub fn count_pdf_pages(path: &Path, password: Option<&str>) -> Result<PdfPageCount, String> {
+    let password = password.filter(|value| !value.is_empty());
     match load_pdf_lenient(path) {
         Ok(outcome) => {
             let pages = u32::try_from(outcome.document.get_pages().len())
@@ -95,28 +127,54 @@ pub fn count_pdf_pages(path: &Path) -> Result<PdfPageCount, String> {
             if pages == 0 {
                 return Err("PDF 不含任何页面".to_string());
             }
+            // 加密 PDF 即使页面树能被 lopdf 读出，也要让 PDFium 校验密码：
+            // 否则受密码保护的文件会先在探测阶段「成功」，到预览/打印才报错。
+            #[cfg(windows)]
+            if outcome.document.is_encrypted() && super::pdfium::is_available() {
+                match super::pdfium::count_pages(path, password) {
+                    Ok(verified) if verified > 0 => {
+                        return Ok(PdfPageCount {
+                            pages: verified,
+                            page_range_supported: true,
+                        });
+                    }
+                    Ok(_) => {}
+                    Err(error) if is_password_error(&error) => return Err(error),
+                    Err(_) => {}
+                }
+            }
             Ok(PdfPageCount {
                 pages,
                 page_range_supported: true,
             })
         }
-        Err(lenient_error) => page_count_fallback(path, lenient_error),
+        Err(lenient_error) => page_count_fallback(path, lenient_error, password),
     }
 }
 
-/// Last resort for files lopdf cannot parse at all. WinRT only gives a page
-/// count, never a document, so page-range extraction must stay disabled.
+/// Last resort for files lopdf cannot resolve pages from: broken tails it could
+/// not recover, or encrypted PDFs whose object streams it cannot decrypt.
+/// PDFium can still open and render those files, so custom page ranges stay
+/// available on that path (printing streams the selected PDFium pages
+/// directly). WinRT only gives a page count, never a document, so page-range
+/// extraction must stay disabled when only WinRT can read the file.
 #[cfg(windows)]
-fn page_count_fallback(path: &Path, lenient_error: String) -> Result<PdfPageCount, String> {
+fn page_count_fallback(
+    path: &Path,
+    lenient_error: String,
+    password: Option<&str>,
+) -> Result<PdfPageCount, String> {
     if super::pdfium::is_available() {
-        match super::pdfium::count_pages(path) {
+        match super::pdfium::count_pages(path, password) {
             Ok(pages) if pages > 0 => {
                 return Ok(PdfPageCount {
                     pages,
-                    page_range_supported: false,
+                    page_range_supported: true,
                 });
             }
             Ok(_) => return Err("PDF 不含任何页面".to_string()),
+            // 需要密码 / 密码错误：直接抛给调用方，不能落进 WinRT 兜底被替换成别的错误。
+            Err(error) if is_password_error(&error) => return Err(error),
             Err(_) => {}
         }
     }
@@ -134,7 +192,11 @@ fn page_count_fallback(path: &Path, lenient_error: String) -> Result<PdfPageCoun
 }
 
 #[cfg(not(windows))]
-fn page_count_fallback(_path: &Path, lenient_error: String) -> Result<PdfPageCount, String> {
+fn page_count_fallback(
+    _path: &Path,
+    lenient_error: String,
+    _password: Option<&str>,
+) -> Result<PdfPageCount, String> {
     Err(lenient_error)
 }
 
@@ -321,7 +383,7 @@ mod tests {
     #[test]
     fn count_pdf_pages_reports_recovered_files_as_range_supported() {
         let path = trailing_empty_xref(&fixture("count-recovered.pdf"));
-        let count = count_pdf_pages(&path).expect("count via lenient load");
+        let count = count_pdf_pages(&path, None).expect("count via lenient load");
         assert_eq!(count.pages, FIXTURE_PAGES);
         assert!(count.page_range_supported);
     }
@@ -335,6 +397,109 @@ mod tests {
         assert_eq!(document.get_pages().len(), 2);
         let _ = fs::remove_file(extracted);
     }
+
+    /// 空用户密码、带权限限制（AES-256 + 对象流）的加密 PDF：PDFium 能正常打开渲染。
+    fn encrypted_fixture(name: &str) -> PathBuf {
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("encrypted-empty-password.pdf");
+        let dest = fixture(name);
+        fs::copy(&source, &dest).expect("copy encrypted fixture");
+        dest
+    }
+
+    #[test]
+    fn lopdf_parses_encrypted_fixture_without_pages() {
+        // 固化根因：lopdf 不解密对象流，容器解析返回 Ok 但一页也解析不出来。
+        let path = encrypted_fixture("encrypted-lopdf-zero.pdf");
+        let document = Document::load(&path).expect("lopdf accepts the encrypted container");
+        assert!(document.get_pages().is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn count_pdf_pages_reads_permission_restricted_encrypted_pdf() {
+        let path = encrypted_fixture("encrypted-count.pdf");
+        let count = count_pdf_pages(&path, None).expect("count encrypted pdf via pdfium fallback");
+        assert_eq!(count.pages, 5);
+        assert!(count.page_range_supported);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn preview_renders_permission_restricted_encrypted_pdf() {
+        let path = encrypted_fixture("encrypted-preview.pdf");
+        let (width, height, png) =
+            crate::documents::pdfium::render_preview_page_png(&path, 1, 240, None)
+                .expect("render preview of encrypted pdf");
+        assert!(width > 0 && height > 0);
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+
+    /// 带打开密码的加密 PDF（用户密码 `123456`，AES-256 + 对象流，3 页）。
+    fn user_password_fixture(name: &str) -> PathBuf {
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("user-password.pdf");
+        let dest = fixture(name);
+        fs::copy(&source, &dest).expect("copy password fixture");
+        dest
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn count_pdf_pages_requires_password_for_protected_pdf() {
+        let path = user_password_fixture("user-password-required.pdf");
+        let error = count_pdf_pages(&path, None).expect_err("must not count without password");
+        assert!(
+            error.starts_with(PDF_PASSWORD_REQUIRED),
+            "unexpected error: {error}"
+        );
+        assert!(is_password_error(&error));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn count_pdf_pages_reports_invalid_password_for_wrong_password() {
+        let path = user_password_fixture("user-password-invalid.pdf");
+        let error =
+            count_pdf_pages(&path, Some("wrong-password")).expect_err("wrong password must fail");
+        assert!(
+            error.starts_with(PDF_PASSWORD_INVALID),
+            "unexpected error: {error}"
+        );
+        assert_eq!(
+            password_error_display_text(&error),
+            "PDF 打开密码不正确，请重新输入"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn count_pdf_pages_reads_protected_pdf_with_correct_password() {
+        let path = user_password_fixture("user-password-ok.pdf");
+        let count = count_pdf_pages(&path, Some("123456")).expect("count with password");
+        assert_eq!(count.pages, 3);
+        assert!(count.page_range_supported);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn preview_renders_protected_pdf_only_with_password() {
+        let path = user_password_fixture("user-password-preview.pdf");
+        let error = crate::documents::pdfium::render_preview_page_png(&path, 1, 240, None)
+            .expect_err("no password must fail");
+        assert!(is_password_error(&error), "unexpected error: {error}");
+
+        let (width, height, png) =
+            crate::documents::pdfium::render_preview_page_png(&path, 1, 240, Some("123456"))
+                .expect("render preview with password");
+        assert!(width > 0 && height > 0);
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+
     #[test]
     fn missing_file_reports_clear_error() {
         let error = match load_pdf_lenient(Path::new("C:\\definitely\\missing.pdf")) {

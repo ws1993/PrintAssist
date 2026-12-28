@@ -38,6 +38,8 @@ export interface UseFileSettingsDraftOptions {
   printer?: SystemPrinter;
   paperSourceLabels: PaperSourceLabelMap;
   onValidationError: (message: string) => void;
+  /** 用户在预览前输入了 PDF 打开密码：回写队列条目供打印复用。 */
+  onPasswordResolved?: (password: string) => void;
 }
 
 export function useFileSettingsDraft({
@@ -48,6 +50,7 @@ export function useFileSettingsDraft({
   printer,
   paperSourceLabels,
   onValidationError,
+  onPasswordResolved,
 }: UseFileSettingsDraftOptions) {
   const [useCustomColor, setUseCustomColor] = useState(false);
   const [useCustomSides, setUseCustomSides] = useState(false);
@@ -82,6 +85,7 @@ export function useFileSettingsDraft({
     item,
     excelScaleMode: isExcel ? excelScaleMode : undefined,
     excelOrientation: isExcel ? excelOrientation : undefined,
+    onPasswordResolved,
   });
 
   // Excel 排版变更后旧页数已失效，必须等新预览返回后再认定总页数。

@@ -278,6 +278,7 @@ mod tests {
                 ppt_layout: "slides".to_string(),
             },
             allow_association_fallback: true,
+            password: None,
         }
     }
 

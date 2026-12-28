@@ -31,6 +31,8 @@ export interface QueueItem {
    * 无法做页码提取，界面必须禁用自定义页码。
    */
   pageRangeSupported?: boolean | null;
+  /** 加密 PDF 的打开密码：只保存在本次会话内存中，不落盘。 */
+  pdfPassword?: string | null;
   status: QueueItemStatus;
   override: FileSettingsOverride;
   errorMessage?: string;

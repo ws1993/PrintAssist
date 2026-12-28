@@ -14,6 +14,8 @@ const MIN_CARD_WIDTH = 126;
 
 export interface PageThumbnailGridProps {
   pdfPath: string;
+  /** 打开加密 PDF 所需的密码。 */
+  password?: string | null;
   pageCount: number;
   selectedPages: ReadonlySet<number>;
   onTogglePage: (pageNumber: number) => void;
@@ -136,6 +138,7 @@ function ThumbnailCard({
 /** Fixed-row virtual grid: only the viewport plus two rows of overscan mount cards. */
 export function PageThumbnailGrid({
   pdfPath,
+  password,
   pageCount,
   selectedPages,
   onTogglePage,
@@ -148,6 +151,7 @@ export function PageThumbnailGrid({
     pdfPath,
     THUMBNAIL_MAX_EDGE,
     THUMBNAIL_CACHE_SIZE,
+    password,
   );
 
   useEffect(() => {

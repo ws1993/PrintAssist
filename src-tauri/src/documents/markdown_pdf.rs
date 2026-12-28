@@ -145,7 +145,7 @@ mod windows_export {
 
         let cache_path = source_cache_path(source_path, cache_root, spec)?;
         if cache_path.is_file() {
-            if let Ok(page_count) = crate::documents::pdf_load::count_pdf_pages(&cache_path) {
+            if let Ok(page_count) = crate::documents::pdf_load::count_pdf_pages(&cache_path, None) {
                 if page_count.pages > 0 {
                     return Ok(MarkdownPdf {
                         pdf_path: cache_path,
@@ -173,7 +173,7 @@ mod windows_export {
         let _ = std::fs::remove_file(&html_path);
         export_result?;
 
-        let page_count = crate::documents::pdf_load::count_pdf_pages(&cache_path)
+        let page_count = crate::documents::pdf_load::count_pdf_pages(&cache_path, None)
             .map_err(|error| format!("{}分页 PDF 无效：{error}", spec.label))?
             .pages;
         if page_count == 0 {

@@ -4,9 +4,11 @@ import type { Dispatch } from 'react';
 import {
   cancelPrintBatch,
   pausePrintBatch,
+  pdfErrorMessage,
   resumePrintBatch,
   runPrintBatch,
   subscribePrintBatchProgress,
+  toErrorMessage,
 } from '../api/nativeBridge';
 import { parsePageRangeExpression } from '../domain/pageRange';
 import { logError, logInfo, logWarn } from './logger';
@@ -204,6 +206,8 @@ export function usePrintExecution({
       queueItemId: item.id,
       path: item.path,
       fileName: item.fileName,
+      // 加密 PDF 的打开密码随请求下发；未加密文件保持 undefined（序列化时省略）。
+      password: item.pdfPassword ?? undefined,
       allowAssociationFallback,
       settings: {
         printerName: resolved.printerName,
@@ -382,7 +386,11 @@ export function usePrintExecution({
       const batchResult = await runPrintBatch({
         items: payloads.map((item) => ({ ...item, allowAssociationFallback: true })),
       });
-      for (const result of batchResult.results) {
+      // 后端密码错误带内部标记，展示给用户前去掉标记只留可读文案。
+      const results = batchResult.results.map((result) =>
+        result.message ? { ...result, message: pdfErrorMessage(result.message) } : result,
+      );
+      for (const result of results) {
         if (result.status === 'failed') {
           logError('print', `打印失败：${result.fileName}：${result.message ?? '未知原因'}`);
         }
@@ -391,13 +399,14 @@ export function usePrintExecution({
         'print',
         `打印完成：成功 ${batchResult.succeeded}，失败 ${batchResult.failed}，跳过 ${batchResult.skipped}`,
       );
-      dispatch({ type: 'finish_print', summary: createPrintSummary(batchResult.results) });
+      dispatch({ type: 'finish_print', summary: createPrintSummary(results) });
       // 批次完成结果已由队列内联结果条（PrintSummary）统一承载，这里不再叠加重复 Toast；
       // 单文件快捷打印保留轻提示以便抽屉关闭后即时感知。
       if (!options.offerQueueClear && batchResult.failed === 0) {
         message.success(`${payloads[0]?.fileName ?? '当前文件'}：打印完成`);
       }
     } catch (error) {
+      const failureMessage = pdfErrorMessage(toErrorMessage(error)) || '打印执行失败';
       dispatch({
         type: 'finish_print',
         summary: createPrintSummary(
@@ -406,12 +415,12 @@ export function usePrintExecution({
             path: item.path,
             fileName: item.fileName,
             status: 'failed' as const,
-            message: error instanceof Error ? error.message : '打印执行失败',
+            message: failureMessage,
           })),
         ),
       });
       logError('print', '打印批次执行失败', error);
-      message.error(error instanceof Error ? error.message : '打印执行失败');
+      message.error(failureMessage);
     } finally {
       setBatchProgress(null);
       printStartLockRef.current = false;

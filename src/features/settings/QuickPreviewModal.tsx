@@ -10,6 +10,8 @@ export interface QuickPreviewModalProps {
   /** 要预览的文件；null 表示入口关闭。只看不选，不修改任何打印设置。 */
   item: QueueItem | null;
   onClose: () => void;
+  /** 用户在预览前输入了 PDF 打开密码：回写队列条目，供逐页渲染与打印复用。 */
+  onPasswordResolved?: (password: string) => void;
 }
 
 function itemKindLabel(item: QueueItem): string {
@@ -22,7 +24,11 @@ function itemKindLabel(item: QueueItem): string {
  * 只做「查看」：不勾选页面、不改覆盖参数，避免用户在只想看一眼时被迫
  * 走完 单文件设置抽屉 → 等待转换 → 点缩略图 这条深路径。
  */
-export function QuickPreviewModal({ item, onClose }: QuickPreviewModalProps) {
+export function QuickPreviewModal({
+  item,
+  onClose,
+  onPasswordResolved,
+}: QuickPreviewModalProps) {
   const open = item !== null;
   const excelScaleMode = item?.kind === 'excel' ? item.override.excelScaleMode : undefined;
   const excelOrientation = item?.kind === 'excel' ? item.override.excelOrientation : undefined;
@@ -31,6 +37,7 @@ export function QuickPreviewModal({ item, onClose }: QuickPreviewModalProps) {
     item,
     excelScaleMode,
     excelOrientation,
+    onPasswordResolved,
   });
   const [pageNumber, setPageNumber] = useState(1);
 
@@ -45,6 +52,7 @@ export function QuickPreviewModal({ item, onClose }: QuickPreviewModalProps) {
     return (
       <PagePreviewModal
         pdfPath={prepared.pdfPath}
+        password={prepared.password}
         pageCount={prepared.pageCount}
         pageNumber={pageNumber}
         title={`预览 · ${item.fileName}`}

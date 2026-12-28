@@ -107,6 +107,9 @@ pub struct PrintQueueItemPayload {
     pub file_name: String,
     pub settings: ResolvedPrintSettingsPayload,
     pub allow_association_fallback: bool,
+    /// 加密 PDF 的打开密码（仅随本次请求在内存中传递，不落盘）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

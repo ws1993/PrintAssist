@@ -1,7 +1,12 @@
 import { App as AntdApp } from 'antd';
 import { useState } from 'react';
 import type { Dispatch } from 'react';
-import { prepareDocumentPreview, probeDocumentInfo } from '../api/nativeBridge';
+import {
+  pdfErrorMessage,
+  prepareDocumentPreview,
+  probeDocumentInfo,
+  toErrorMessage,
+} from '../api/nativeBridge';
 import { resolveBatchPageRange, type BatchPageRangeRequest } from '../domain/pageRange';
 import type { QueueItem } from '../domain/queueTypes';
 import type { QueueAction } from '../features/queue/queueReducer';
@@ -37,7 +42,7 @@ export function useBatchPageRange({ items, dispatch }: UseBatchPageRangeOptions)
         let pageCount = item.pageCount;
         let pageRangeSupported = item.pageRangeSupported;
         if (item.kind === 'pdf' && (pageCount === null || pageRangeSupported == null)) {
-          const probe = await probeDocumentInfo(item.path);
+          const probe = await probeDocumentInfo(item.path, item.pdfPassword ?? undefined);
           pageCount = probe.pageCount ?? pageCount;
           pageRangeSupported = probe.pageRangeSupported ?? pageRangeSupported;
         }
@@ -60,7 +65,9 @@ export function useBatchPageRange({ items, dispatch }: UseBatchPageRangeOptions)
                   orientation: item.override.excelOrientation ?? 'original',
                 }
               : undefined;
-          pageCount = (await prepareDocumentPreview(item.path, excelOptions)).pageCount;
+          pageCount = (
+            await prepareDocumentPreview(item.path, excelOptions, item.pdfPassword ?? undefined)
+          ).pageCount;
           if (pageCount > 0) {
             dispatch({
               type: 'set_item_page_count',
@@ -77,7 +84,7 @@ export function useBatchPageRange({ items, dispatch }: UseBatchPageRangeOptions)
           ? `；以下非 PDF/Office 文件已跳过：${skippedNames.join('、')}`
           : '';
       message.error(
-        `批量页码范围未应用：${error instanceof Error ? error.message : String(error)}${skippedSuffix}`,
+        `批量页码范围未应用：${pdfErrorMessage(toErrorMessage(error))}${skippedSuffix}`,
       );
       return;
     } finally {

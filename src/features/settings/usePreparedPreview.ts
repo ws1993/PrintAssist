@@ -1,24 +1,34 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { prepareDocumentPreview } from '../../api/nativeBridge';
+import {
+  pdfErrorMessage,
+  pdfPasswordErrorKind,
+  prepareDocumentPreview,
+  toErrorMessage,
+} from '../../api/nativeBridge';
 import type { ExcelOrientation, ExcelScaleMode } from '../../domain/printSettings';
 import { isPreviewableKind, type PreviewableKind } from '../../domain/previewSupport';
 import type { QueueItem } from '../../domain/queueTypes';
+import { usePdfPasswordPrompt } from './PdfPasswordPrompt';
+
+/** 预览就绪结果：加密 PDF 额外带回解锁所用的密码，供逐页渲染复用。 */
+export interface PreparedPdfPreview {
+  pdfPath: string;
+  pageCount: number;
+  /** 打开加密 PDF 所需的密码；未加密时为 undefined。 */
+  password?: string;
+}
 
 export type PreparedPreviewState =
   | { status: 'idle' }
   | { status: 'loading'; itemId: string; optionKey: string; kind: PreviewableKind }
-  | { status: 'ready'; itemId: string; optionKey: string; pdfPath: string; pageCount: number }
+  | ({ status: 'ready'; itemId: string; optionKey: string } & PreparedPdfPreview)
   | { status: 'error'; itemId: string; optionKey: string; message: string };
-
-function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 export interface PreparedPreviewSession {
   /** 最近一次准备请求的状态，可用于渲染加载/错误占位。 */
   state: PreparedPreviewState;
   /** 只保留与当前文件及当前排版选项匹配的就绪结果；切换后立即为 null。 */
-  prepared: { pdfPath: string; pageCount: number } | null;
+  prepared: PreparedPdfPreview | null;
   /** 失败后重试同一文件。 */
   retry: () => void;
 }
@@ -29,14 +39,21 @@ export interface PreparedPreviewSession {
  * 抽屉与列表页快捷预览共用这一份逻辑：判定交给 `isPreviewableKind`，
  * 与原生 `prepare_document_preview` 的分支保持一致，避免出现
  * 「前端允许打开、后端必然报错」的入口。
+ *
+ * 加密 PDF 会自动弹出密码框；用户输入的密码通过 `onPasswordResolved`
+ * 回写队列条目，后续逐页渲染与打印都复用同一个密码。
  */
 export function usePreparedPreview(options: {
   enabled: boolean;
   item: QueueItem | null;
   excelScaleMode?: ExcelScaleMode;
   excelOrientation?: ExcelOrientation;
+  onPasswordResolved?: (password: string) => void;
 }): PreparedPreviewSession {
   const { enabled, item } = options;
+  const requestPdfPassword = usePdfPasswordPrompt();
+  const onPasswordResolvedRef = useRef(options.onPasswordResolved);
+  onPasswordResolvedRef.current = options.onPasswordResolved;
   const effectiveExcelScale: ExcelScaleMode =
     item?.kind === 'excel' ? (options.excelScaleMode ?? 'original') : 'original';
   const effectiveExcelOrientation: ExcelOrientation =
@@ -58,6 +75,7 @@ export function usePreparedPreview(options: {
 
     let cancelled = false;
     const itemId = item.id;
+    const fileName = item.fileName;
     const kind = item.kind;
     setState({ status: 'loading', itemId, optionKey, kind });
 
@@ -66,24 +84,47 @@ export function usePreparedPreview(options: {
         ? { scaleMode: effectiveExcelScale, orientation: effectiveExcelOrientation }
         : undefined;
 
-    void prepareDocumentPreview(item.path, excelOptions)
-      .then((result) => {
-        if (cancelled || generation !== generationRef.current) return;
-        if (!Number.isInteger(result.pageCount) || result.pageCount < 1) {
-          throw new Error('预览返回的页数无效');
+    void (async () => {
+      let password = item.pdfPassword ?? undefined;
+      try {
+        for (;;) {
+          try {
+            const result = await prepareDocumentPreview(item.path, excelOptions, password);
+            if (cancelled || generation !== generationRef.current) return;
+            if (!Number.isInteger(result.pageCount) || result.pageCount < 1) {
+              throw new Error('预览返回的页数无效');
+            }
+            setState({
+              status: 'ready',
+              itemId,
+              optionKey,
+              pdfPath: result.pdfPath,
+              pageCount: result.pageCount,
+              password,
+            });
+            return;
+          } catch (error) {
+            const errorMessage = toErrorMessage(error);
+            const passwordKind = pdfPasswordErrorKind(errorMessage);
+            if (!passwordKind) throw error;
+            const entered = await requestPdfPassword({
+              fileName,
+              kind: passwordKind,
+              reason: pdfErrorMessage(errorMessage),
+            });
+            if (cancelled || generation !== generationRef.current) return;
+            if (entered === null) {
+              throw new Error('该 PDF 受打开密码保护，已取消输入密码，无法预览');
+            }
+            password = entered;
+            onPasswordResolvedRef.current?.(entered);
+          }
         }
-        setState({
-          status: 'ready',
-          itemId,
-          optionKey,
-          pdfPath: result.pdfPath,
-          pageCount: result.pageCount,
-        });
-      })
-      .catch((error: unknown) => {
+      } catch (error) {
         if (cancelled || generation !== generationRef.current) return;
-        setState({ status: 'error', itemId, optionKey, message: getErrorMessage(error) });
-      });
+        setState({ status: 'error', itemId, optionKey, message: toErrorMessage(error) });
+      }
+    })();
 
     return () => {
       cancelled = true;
@@ -98,7 +139,7 @@ export function usePreparedPreview(options: {
 
   const prepared =
     state.status === 'ready' && state.itemId === item?.id && state.optionKey === optionKey
-      ? { pdfPath: state.pdfPath, pageCount: state.pageCount }
+      ? { pdfPath: state.pdfPath, pageCount: state.pageCount, password: state.password }
       : null;
 
   return { state, prepared, retry };

@@ -72,9 +72,15 @@ pub async fn prepare_document_preview(
     app: tauri::AppHandle,
     path: String,
     excel_options: Option<ExcelPageOptions>,
+    password: Option<String>,
 ) -> Result<PreparedDocumentPreview, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        prepare_document_preview_blocking(Some(&app), path, excel_options.unwrap_or_default())
+        prepare_document_preview_blocking(
+            Some(&app),
+            path,
+            excel_options.unwrap_or_default(),
+            password,
+        )
     })
     .await
     .map_err(|error| format!("准备文档预览任务失败: {error}"))?
@@ -84,13 +90,14 @@ fn prepare_document_preview_blocking(
     app: Option<&tauri::AppHandle>,
     path: String,
     excel_options: ExcelPageOptions,
+    password: Option<String>,
 ) -> Result<PreparedDocumentPreview, String> {
     let source_path = PathBuf::from(path);
     let kind = detect_document_kind(&source_path);
 
     match kind {
         DocumentKind::Pdf => {
-            let page_count = pdf_page_count(&source_path)?;
+            let page_count = pdf_page_count(&source_path, password.as_deref())?;
             Ok(PreparedDocumentPreview {
                 pdf_path: source_path.to_string_lossy().into_owned(),
                 page_count,
@@ -191,7 +198,7 @@ fn prepare_office_preview(
 
     let generated_pdf = convert_office_to_pdf_with_options(&fingerprint.path, kind, excel_options)?;
     move_to_preview_cache(&generated_pdf, &cache_path)?;
-    let page_count = match pdf_page_count(&cache_path) {
+    let page_count = match pdf_page_count(&cache_path, None) {
         Ok(page_count) => page_count,
         Err(error) => {
             let _ = fs::remove_file(&cache_path);
@@ -227,7 +234,7 @@ fn try_load_cached_pdf(
     if !cache_path.is_file() {
         return None;
     }
-    let page_count = match pdf_page_count(cache_path) {
+    let page_count = match pdf_page_count(cache_path, None) {
         Ok(count) if count > 0 => count,
         _ => {
             let _ = fs::remove_file(cache_path);
@@ -429,10 +436,10 @@ fn move_to_preview_cache(generated: &Path, destination: &Path) -> Result<(), Str
     }
 }
 
-fn pdf_page_count(path: &Path) -> Result<u32, String> {
+fn pdf_page_count(path: &Path, password: Option<&str>) -> Result<u32, String> {
     // Shared lenient loader: files with a broken tail would otherwise fail here
     // even though WinRT renders them fine.
-    let count = crate::documents::pdf_load::count_pdf_pages(path)
+    let count = crate::documents::pdf_load::count_pdf_pages(path, password)
         .map_err(|error| format!("无法读取预览 PDF（{}）: {error}", path.display()))?;
     Ok(count.pages)
 }
@@ -442,9 +449,10 @@ pub async fn render_document_preview_page(
     path: String,
     page_number: u32,
     max_edge: Option<u32>,
+    password: Option<String>,
 ) -> Result<RenderedPreviewPage, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        render_document_preview_page_blocking(path, page_number, max_edge)
+        render_document_preview_page_blocking(path, page_number, max_edge, password)
     })
     .await
     .map_err(|error| format!("渲染文档预览任务失败: {error}"))?
@@ -455,8 +463,14 @@ fn render_document_preview_page_blocking(
     path: String,
     page_number: u32,
     max_edge: Option<u32>,
+    password: Option<String>,
 ) -> Result<RenderedPreviewPage, String> {
-    winrt_preview::render_page(&path, page_number, normalized_max_edge(max_edge))
+    winrt_preview::render_page(
+        &path,
+        page_number,
+        normalized_max_edge(max_edge),
+        password.as_deref(),
+    )
 }
 
 #[cfg(not(windows))]
@@ -464,8 +478,9 @@ fn render_document_preview_page_blocking(
     path: String,
     page_number: u32,
     max_edge: Option<u32>,
+    password: Option<String>,
 ) -> Result<RenderedPreviewPage, String> {
-    let _ = (path, page_number, max_edge);
+    let _ = (path, page_number, max_edge, password);
     Err("当前平台不支持原生 PDF 预览渲染，请在 Windows 上使用此命令".to_string())
 }
 
@@ -641,6 +656,7 @@ mod winrt_preview {
         path: &str,
         page_number: u32,
         max_edge: u32,
+        password: Option<&str>,
     ) -> Result<RenderedPreviewPage, String> {
         PREVIEW_CACHE_CLEANUP_ONCE.get_or_init(super::cleanup_stale_preview_files);
         let canonical = std::fs::canonicalize(path)
@@ -672,6 +688,7 @@ mod winrt_preview {
                 &canonical,
                 page_number,
                 max_edge,
+                password,
             )?;
             if let Some(parent) = png_cache.parent() {
                 if fs::create_dir_all(parent).is_ok() {
@@ -695,6 +712,11 @@ mod winrt_preview {
         }
 
         // 3. Fallback: Reuse cached WinRT PdfDocument handle when PDFium DLL is unavailable.
+        if password.filter(|value| !value.is_empty()).is_some() {
+            return Err(
+                "当前环境缺少内置 PDF 渲染引擎（pdfium.dll），无法预览带打开密码的 PDF".to_string(),
+            );
+        }
         let _apartment = ComApartment::enter()?;
         let document = load_or_get_pdf_document(&canonical, &doc_key)?;
         let page_count = document
@@ -817,6 +839,7 @@ mod tests {
                 None,
                 path.to_string(),
                 ExcelPageOptions::default(),
+                None,
             )
             .unwrap_err();
             assert!(error.contains("不支持预览此文件格式"), "{error}");

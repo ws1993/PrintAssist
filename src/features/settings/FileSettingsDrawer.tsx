@@ -27,6 +27,8 @@ export interface FileSettingsDrawerProps {
   onClose: () => void;
   onSave: (override: FileSettingsOverride, resolvedPageCount?: number) => void;
   onPrint?: (override: FileSettingsOverride) => void;
+  /** 用户在预览前输入了 PDF 打开密码：回写队列条目供逐页渲染与打印复用。 */
+  onPasswordResolved?: (password: string) => void;
 }
 
 export function FileSettingsDrawer({
@@ -40,6 +42,7 @@ export function FileSettingsDrawer({
   onClose,
   onSave,
   onPrint,
+  onPasswordResolved,
 }: FileSettingsDrawerProps) {
   const { message, modal } = AntdApp.useApp();
 
@@ -53,6 +56,7 @@ export function FileSettingsDrawer({
     onValidationError: (errorMessage) => {
       message.error(errorMessage);
     },
+    onPasswordResolved,
   });
 
   const forceCloseDrawer = useCallback(() => {
@@ -218,6 +222,7 @@ export function FileSettingsDrawer({
       {draft.preparedPreview && draft.previewPage !== null && (
         <PagePreviewModal
           pdfPath={draft.preparedPreview.pdfPath}
+          password={draft.preparedPreview.password}
           pageCount={draft.preparedPreview.pageCount}
           pageNumber={draft.previewPage}
           selected={draft.selectedPageSet.has(draft.previewPage)}

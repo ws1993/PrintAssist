@@ -237,6 +237,23 @@ describe('queueReducer', () => {
     expect(state.items[0].pageRangeSupported).toBe(true);
   });
 
+  it('stores and clears the PDF open password in memory', () => {
+    let state = queueReducer(createEmptyQueueState(), {
+      type: 'append_files',
+      paths: ['C:\\\\docs\\\\secret.pdf'],
+    });
+    expect(state.items[0].pdfPassword).toBeUndefined();
+
+    const id = state.items[0].id;
+    state = queueReducer(state, { type: 'set_item_pdf_password', id, password: '123456' });
+    expect(state.items[0].pdfPassword).toBe('123456');
+
+    // 重复写入同一密码不产生新的条目引用，避免无谓重渲染。
+    const before = state.items[0];
+    state = queueReducer(state, { type: 'set_item_pdf_password', id, password: '123456' });
+    expect(state.items[0]).toBe(before);
+  });
+
   it('tracks paused state across begin, pause and resume', () => {
     let state = queueReducer(createEmptyQueueState(), {
       type: 'append_files',

@@ -12,7 +12,7 @@
 //! - PDFium is not thread-safe across calls. All access goes through a single
 //!   global `Mutex<PdfiumRuntime>` initialized on first use.
 
-use std::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
+use std::ffi::{c_char, c_int, c_uint, c_ulong, c_void, CString};
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::{Mutex, OnceLock};
@@ -22,6 +22,7 @@ use windows::Win32::Foundation::HMODULE;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 
 use super::image_print::DecodedImage;
+use super::pdf_load::{PDF_PASSWORD_INVALID, PDF_PASSWORD_REQUIRED};
 
 /// PDF points are defined at 72 units/inch.
 pub const PDF_POINTS_PER_INCH: f64 = 72.0;
@@ -261,8 +262,12 @@ impl PdfiumApi {
         }
     }
 
+    fn last_error_code(&self) -> c_ulong {
+        self.get_last_error.map(|f| unsafe { f() }).unwrap_or(0)
+    }
+
     fn describe_last_error(&self) -> String {
-        let code = self.get_last_error.map(|f| unsafe { f() }).unwrap_or(0);
+        let code = self.last_error_code();
         match code {
             1 => "未知错误".to_string(),
             2 => "文件未找到或无法打开".to_string(),
@@ -286,7 +291,7 @@ struct LoadedDoc<'a> {
 }
 
 impl<'a> LoadedDoc<'a> {
-    fn open(api: &'a PdfiumApi, path: &Path) -> Result<Self, String> {
+    fn open(api: &'a PdfiumApi, path: &Path, password: Option<&str>) -> Result<Self, String> {
         let bytes = std::fs::read(path).map_err(|error| format!("读取 PDF 文件失败：{error}"))?;
         let byte_len =
             c_int::try_from(bytes.len()).map_err(|_| "PDF 文件体积超出支持范围".to_string())?;
@@ -294,8 +299,27 @@ impl<'a> LoadedDoc<'a> {
             return Err("PDF 文件为空".to_string());
         }
 
-        let doc = unsafe { (api.load_mem_document)(bytes.as_ptr().cast(), byte_len, ptr::null()) };
+        // 空字符串按「未提供密码」处理，避免把空密码误报成密码错误。
+        let password_c = match password.filter(|value| !value.is_empty()) {
+            Some(value) => Some(
+                CString::new(value)
+                    .map_err(|_| format!("{PDF_PASSWORD_INVALID}：PDF 打开密码包含非法字符"))?,
+            ),
+            None => None,
+        };
+        let password_ptr = password_c
+            .as_ref()
+            .map_or(ptr::null(), |value| value.as_ptr() as *const c_char);
+        let doc = unsafe { (api.load_mem_document)(bytes.as_ptr().cast(), byte_len, password_ptr) };
         if doc.is_null() {
+            let code = api.last_error_code();
+            if code == 4 {
+                return Err(if password_c.is_some() {
+                    format!("{PDF_PASSWORD_INVALID}：PDF 打开密码不正确，请重新输入")
+                } else {
+                    format!("{PDF_PASSWORD_REQUIRED}：该 PDF 受密码保护，请输入打开密码")
+                });
+            }
             return Err(format!(
                 "PDFium 加载 PDF 失败：{}",
                 api.describe_last_error()
@@ -457,13 +481,14 @@ pub fn destination_pixels_for_points(
     )
 }
 
-/// Reads the page count of a PDF using PDFium.
-pub fn count_pages(path: &Path) -> Result<u32, String> {
+/// Reads the page count of a PDF using PDFium. `password` is the PDF open
+/// password (`None` when the file is not protected).
+pub fn count_pages(path: &Path, password: Option<&str>) -> Result<u32, String> {
     let runtime = pdfium_runtime()?;
     let api = runtime
         .lock()
         .map_err(|_| "PDFium 渲染锁已失效".to_string())?;
-    let doc = LoadedDoc::open(&api, path)?;
+    let doc = LoadedDoc::open(&api, path, password)?;
     doc.page_count()
 }
 
@@ -473,12 +498,13 @@ pub fn render_page_at_dpi(
     page_number: u32,
     target_dpi: u32,
     max_edge: u32,
+    password: Option<&str>,
 ) -> Result<DecodedImage, String> {
     let runtime = pdfium_runtime()?;
     let api = runtime
         .lock()
         .map_err(|_| "PDFium 渲染锁已失效".to_string())?;
-    let doc = LoadedDoc::open(&api, path)?;
+    let doc = LoadedDoc::open(&api, path, password)?;
     let page_count = doc.page_count()?;
     if page_number < 1 || page_number > page_count {
         return Err(format!("页码 {page_number} 超出文档总页数 {page_count}"));
@@ -495,6 +521,7 @@ pub fn render_selected_pages_streaming(
     selected_pages: Option<&[u32]>,
     target_dpi: u32,
     max_edge: u32,
+    password: Option<&str>,
     mut on_document_ready: impl FnMut(
         u32,
         &mut dyn FnMut(u32) -> Result<DecodedImage, String>,
@@ -504,7 +531,7 @@ pub fn render_selected_pages_streaming(
     let api = runtime
         .lock()
         .map_err(|_| "PDFium 渲染锁已失效".to_string())?;
-    let doc = LoadedDoc::open(&api, path)?;
+    let doc = LoadedDoc::open(&api, path, password)?;
     let page_count = doc.page_count()?;
     if let Some(pages) = selected_pages {
         if pages.is_empty() {
@@ -529,13 +556,14 @@ pub fn render_preview_page_png(
     path: &Path,
     page_number: u32,
     max_edge: u32,
+    password: Option<&str>,
 ) -> Result<(u32, u32, Vec<u8>), String> {
     let decoded = {
         let runtime = pdfium_runtime()?;
         let api = runtime
             .lock()
             .map_err(|_| "PDFium 渲染锁已失效".to_string())?;
-        let doc = LoadedDoc::open(&api, path)?;
+        let doc = LoadedDoc::open(&api, path, password)?;
         let page_count = doc.page_count()?;
         if page_number == 0 {
             return Err("预览页码必须从 1 开始".to_string());
@@ -726,9 +754,10 @@ mod tests {
         let pdf_path = dir.join("电子签章测试.pdf");
         write_pdf_with_signature_and_stamp(&pdf_path);
 
-        assert_eq!(count_pages(&pdf_path).expect("count pages"), 1);
+        assert_eq!(count_pages(&pdf_path, None).expect("count pages"), 1);
 
-        let rendered = render_page_at_dpi(&pdf_path, 1, 144, 5000).expect("render with pdfium");
+        let rendered =
+            render_page_at_dpi(&pdf_path, 1, 144, 5000, None).expect("render with pdfium");
         let red_pixels = count_red_pixels(&rendered);
         let (phys_w, phys_h) = rendered
             .physical_size_inches
@@ -736,7 +765,7 @@ mod tests {
 
         // Also test preview PNG output on the same signed PDF.
         let (pw, ph, png_bytes) =
-            render_preview_page_png(&pdf_path, 1, 240).expect("render preview png");
+            render_preview_page_png(&pdf_path, 1, 240, None).expect("render preview png");
 
         let _ = fs::remove_dir_all(&dir);
 

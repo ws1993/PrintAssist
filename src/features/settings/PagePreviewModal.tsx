@@ -21,6 +21,8 @@ const ZOOM_STEP = 25;
 
 export interface PagePreviewModalProps {
   pdfPath: string;
+  /** 打开加密 PDF 所需的密码。 */
+  password?: string | null;
   pageCount: number;
   pageNumber: number;
   /** 模态框标题（通常是文件名）。 */
@@ -41,6 +43,7 @@ export interface PagePreviewModalProps {
  */
 export function PagePreviewModal({
   pdfPath,
+  password,
   pageCount,
   pageNumber,
   title,
@@ -58,6 +61,7 @@ export function PagePreviewModal({
     pdfPath,
     LARGE_PREVIEW_MAX_EDGE,
     LARGE_PREVIEW_CACHE_SIZE,
+    password,
   );
   const snapshot = getSnapshot(pageNumber);
 
@@ -128,6 +132,7 @@ export function PagePreviewModal({
       <div className="page-preview-modal-body">
         <PageRail
           pdfPath={pdfPath}
+          password={password}
           pageCount={pageCount}
           pageNumber={pageNumber}
           open={railOpen}

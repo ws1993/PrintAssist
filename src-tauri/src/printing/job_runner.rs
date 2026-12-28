@@ -141,6 +141,7 @@ fn print_item_windows(
                 scale_mode,
                 false,
                 selected_pages.as_deref(),
+                item.password.as_deref(),
             )
         }
 
@@ -195,6 +196,7 @@ fn print_item_windows(
                 scale_mode,
                 false,
                 selected_pages.as_deref(),
+                None,
             )
         }
 
@@ -224,6 +226,7 @@ fn print_item_windows(
                 scale_mode,
                 false,
                 selected_pages.as_deref(),
+                None,
             )
         }
 
@@ -246,6 +249,7 @@ fn print_pdf_preserving_orientation(
     scale_mode: PageScaleMode,
     handout: bool,
     selected_pages: Option<&[u32]>,
+    password: Option<&str>,
 ) -> Result<(), String> {
     crate::documents::pdf_print::print_pdf_to_printer(
         pdf_path,
@@ -257,6 +261,7 @@ fn print_pdf_preserving_orientation(
         scale_mode,
         handout,
         selected_pages,
+        password,
     )
 }
 
@@ -304,6 +309,7 @@ fn print_office_via_pdf(
         scale_mode,
         !ppt_layout.is_default(),
         selected_pages.as_deref(),
+        None,
     )
 }
 

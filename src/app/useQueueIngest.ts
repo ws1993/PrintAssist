@@ -4,15 +4,19 @@ import type { Dispatch, DragEvent } from 'react';
 import {
   expandFilePaths,
   isTauriRuntime,
+  pdfErrorMessage,
+  pdfPasswordErrorKind,
   pickFiles,
   pickFolderFiles,
   probeDocumentInfo,
   probeFileTimes,
   subscribeIncomingFiles,
   subscribeNativeDragDrop,
+  toErrorMessage,
 } from '../api/nativeBridge';
 import type { QueueItem } from '../domain/queueTypes';
 import type { QueueAction } from '../features/queue/queueReducer';
+import { usePdfPasswordPrompt } from '../features/settings/PdfPasswordPrompt';
 import { PageRenderScheduler } from '../features/settings/pageRenderScheduler';
 import { logError, logInfo, logWarn } from './logger';
 
@@ -23,6 +27,7 @@ export interface UseQueueIngestOptions {
 
 export function useQueueIngest({ items, dispatch }: UseQueueIngestOptions) {
   const { message } = AntdApp.useApp();
+  const requestPdfPassword = usePdfPasswordPrompt();
   const [isDragOver, setIsDragOver] = useState(false);
   const probedItemIdsRef = useRef<Set<string>>(new Set());
   const probeSchedulerRef = useRef<PageRenderScheduler | null>(null);
@@ -97,21 +102,48 @@ export function useQueueIngest({ items, dispatch }: UseQueueIngestOptions) {
       probedItemIdsRef.current.add(item.id);
       void scheduler.schedule(async () => {
         try {
-          const { pageCount, pageRangeSupported } = await probeDocumentInfo(item.path);
-          if (pageCount !== null && pageCount > 0) {
-            dispatch({
-              type: 'set_item_page_count',
-              id: item.id,
-              pageCount,
-              pageRangeSupported,
-            });
+          let password = item.pdfPassword ?? undefined;
+          // 加密 PDF 会返回「需要密码 / 密码错误」，弹框收集密码后重试直到成功或用户取消。
+          for (;;) {
+            try {
+              const { pageCount, pageRangeSupported } = await probeDocumentInfo(
+                item.path,
+                password,
+              );
+              if (pageCount !== null && pageCount > 0) {
+                if (password) {
+                  dispatch({ type: 'set_item_pdf_password', id: item.id, password });
+                }
+                dispatch({
+                  type: 'set_item_page_count',
+                  id: item.id,
+                  pageCount,
+                  pageRangeSupported,
+                });
+              }
+              return;
+            } catch (error) {
+              const errorMessage = toErrorMessage(error);
+              const kind = pdfPasswordErrorKind(errorMessage);
+              if (!kind) throw error;
+              const entered = await requestPdfPassword({
+                fileName: item.fileName,
+                kind,
+                reason: pdfErrorMessage(errorMessage),
+              });
+              if (entered === null) {
+                logInfo('probe', `已取消输入 PDF 打开密码：${item.fileName}`);
+                return;
+              }
+              password = entered;
+            }
           }
         } catch (error) {
           logWarn('probe', `文档信息探测失败：${item.fileName}`, error);
         }
       }).promise;
     }
-  }, [dispatch, items]);
+  }, [dispatch, items, requestPdfPassword]);
 
   const handlePickFiles = async () => {
     try {
