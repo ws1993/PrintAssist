@@ -19,6 +19,9 @@ const MAX_PREVIEW_MAX_EDGE: u32 = 2048;
 /// Cross-process persistent cache retention (7 days) and total disk budget (512 MB).
 const PREVIEW_CACHE_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const PREVIEW_CACHE_MAX_BYTES: u64 = 512 * 1024 * 1024;
+/// 转换产物格式/逻辑变化时改这个值，旧的缓存 PDF 立即失效。
+/// 2：加入 WPS 单元格图片归一化与图片行 customHeight 修正。
+const PREVIEW_CONVERSION_REVISION: &[u8] = b"conversion-rev-2";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -261,22 +264,26 @@ pub(crate) fn preview_cache_root_dir() -> PathBuf {
     if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
         let base = PathBuf::from(local_app_data);
         if !base.as_os_str().is_empty() {
-            return base.join("PrintAssist").join("preview-cache-v3");
+            return base.join("PrintAssist").join("preview-cache-v4");
         }
     }
-    std::env::temp_dir().join("printassist-document-preview-v3")
+    std::env::temp_dir().join("printassist-document-preview-v4")
 }
 
 fn cleanup_stale_preview_files() {
-    // Clean legacy v1/v2 preview caches (v2 stored WinRT renders that could miss PDF seals).
+    // Clean legacy v1/v2/v3 preview caches (v2 stored WinRT renders that could miss PDF seals; v3 may hold pre-WPS-cellimage PDFs).
     let legacy_v1 = std::env::temp_dir().join("printassist-document-preview-v1");
     let _ = fs::remove_dir_all(legacy_v1);
     let legacy_v2_temp = std::env::temp_dir().join("printassist-document-preview-v2");
     let _ = fs::remove_dir_all(legacy_v2_temp);
+    let legacy_v3_temp = std::env::temp_dir().join("printassist-document-preview-v3");
+    let _ = fs::remove_dir_all(legacy_v3_temp);
     if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
         let base = PathBuf::from(local_app_data);
         if !base.as_os_str().is_empty() {
             let _ = fs::remove_dir_all(base.join("PrintAssist").join("preview-cache-v2"));
+            // v3 缓存可能含 WPS 单元格图片归一化之前生成的旧 PDF，升级后一并清掉。
+            let _ = fs::remove_dir_all(base.join("PrintAssist").join("preview-cache-v3"));
         }
     }
 
@@ -394,6 +401,7 @@ fn preview_cache_path(fingerprint: &SourceFingerprint) -> PathBuf {
         &secs_bytes,
         &nanos_bytes,
         &option_bytes,
+        PREVIEW_CONVERSION_REVISION,
     ]);
     preview_cache_root_dir().join(format!("{hi:016x}{lo:016x}.pdf"))
 }

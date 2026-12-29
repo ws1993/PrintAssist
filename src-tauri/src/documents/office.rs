@@ -48,31 +48,51 @@ fn convert_office_to_pdf_windows(
 ) -> Result<PathBuf, String> {
     use super::office_com::{absolute_path_text, temporary_pdf_output_path, ComApartment};
 
-    let _apartment = ComApartment::enter()?;
-    let absolute_input = absolute_path_text(path)?;
-    let output_path = temporary_pdf_output_path(path);
-    let output_text = output_path
-        .to_string_lossy()
-        .trim_start_matches(r"\\?\")
-        .to_string();
-
-    // Remove a stale file with the same name so existence checks are trustworthy.
-    let _ = std::fs::remove_file(&output_path);
-
-    let convert_result = match kind {
-        DocumentKind::Word => convert_word_to_pdf(&absolute_input, &output_text),
-        DocumentKind::Excel => convert_excel_to_pdf(&absolute_input, &output_text, excel_options),
-        DocumentKind::PowerPoint => convert_powerpoint_to_pdf(&absolute_input, &output_text),
-        _ => Err("不是 Office 文档".to_string()),
+    // WPS 嵌入单元格图片（DISPIMG）先归一化成标准浮动图片，再交 Excel COM。
+    let prepared_excel = if kind == DocumentKind::Excel {
+        Some(super::xlsx_wps::prepare_excel_input_or_original(path))
+    } else {
+        None
     };
+    let effective_input: &Path = prepared_excel
+        .as_ref()
+        .map(|prepared| prepared.open_path())
+        .unwrap_or(path);
 
-    convert_result?;
+    let result = (|| {
+        let _apartment = ComApartment::enter()?;
+        let absolute_input = absolute_path_text(effective_input)?;
+        let output_path = temporary_pdf_output_path(path);
+        let output_text = output_path
+            .to_string_lossy()
+            .trim_start_matches(r"\\?\")
+            .to_string();
 
-    if !output_path.exists() {
-        return Err("Office 转换未生成 PDF 文件".to_string());
+        // Remove a stale file with the same name so existence checks are trustworthy.
+        let _ = std::fs::remove_file(&output_path);
+
+        let convert_result = match kind {
+            DocumentKind::Word => convert_word_to_pdf(&absolute_input, &output_text),
+            DocumentKind::Excel => {
+                convert_excel_to_pdf(&absolute_input, &output_text, excel_options)
+            }
+            DocumentKind::PowerPoint => convert_powerpoint_to_pdf(&absolute_input, &output_text),
+            _ => Err("不是 Office 文档".to_string()),
+        };
+
+        convert_result?;
+
+        if !output_path.exists() {
+            return Err("Office 转换未生成 PDF 文件".to_string());
+        }
+
+        Ok(output_path)
+    })();
+
+    if let Some(prepared) = &prepared_excel {
+        prepared.cleanup();
     }
-
-    Ok(output_path)
+    result
 }
 
 #[cfg(windows)]
@@ -342,5 +362,52 @@ mod tests {
         let _ = std::fs::remove_file(&pdf);
 
         assert!(pages > 0, "导出的 PDF 没有页面");
+    }
+
+    /// 真机验证：含 WPS 嵌入单元格图片（DISPIMG）的表格，经归一化后
+    /// 由 Excel COM 导出的 PDF 必须包含图片对象。
+    ///
+    /// 依赖本机桌面版 Excel 与一份 WPS 样例表格，故标记 `#[ignore]`：
+    /// `PRINTASSIST_WPS_FIXTURE=C:\path\wps.xlsx cargo test -- --ignored exports_wps_dispimg_pdf`
+    #[test]
+    #[ignore = "需要本机 Office 与 PRINTASSIST_WPS_FIXTURE 样例文件"]
+    fn exports_wps_dispimg_pdf() {
+        let fixture = match std::env::var("PRINTASSIST_WPS_FIXTURE") {
+            Ok(value) if !value.trim().is_empty() => std::path::PathBuf::from(value),
+            _ => {
+                eprintln!("跳过：未设置 PRINTASSIST_WPS_FIXTURE");
+                return;
+            }
+        };
+        assert!(fixture.is_file(), "样例文件不存在：{}", fixture.display());
+
+        let pdf = convert_office_to_pdf_with_options(
+            &fixture,
+            DocumentKind::Excel,
+            ExcelPageOptions::default(),
+        )
+        .expect("Excel 导出 PDF 失败");
+        let document = lopdf::Document::load(&pdf).expect("加载导出 PDF 失败");
+        let image_objects = document
+            .objects
+            .values()
+            .filter(|object| {
+                let dictionary = match object {
+                    lopdf::Object::Stream(stream) => Some(&stream.dict),
+                    lopdf::Object::Dictionary(dictionary) => Some(dictionary),
+                    _ => None,
+                };
+                dictionary
+                    .and_then(|dictionary| dictionary.get(b"Subtype").ok())
+                    .map(|value| matches!(value, lopdf::Object::Name(name) if name == b"Image"))
+                    .unwrap_or(false)
+            })
+            .count();
+        let _ = std::fs::remove_file(&pdf);
+
+        assert!(
+            image_objects > 0,
+            "DISPIMG 单元格图片未进入导出的 PDF（图片对象数：{image_objects}）"
+        );
     }
 }

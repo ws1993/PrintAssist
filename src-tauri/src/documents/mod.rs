@@ -5,6 +5,7 @@ pub mod page_range;
 pub mod pdf_load;
 pub mod pdf_pages;
 pub mod preview;
+pub mod xlsx_wps;
 
 #[cfg(windows)]
 pub mod image_print;
@@ -209,7 +210,7 @@ pub fn detect_document_kind(path: &Path) -> DocumentKind {
         "md" => DocumentKind::Markdown,
         "txt" | "log" => DocumentKind::Text,
         "doc" | "docx" => DocumentKind::Word,
-        "xls" | "xlsx" => DocumentKind::Excel,
+        "xls" | "xlsx" | "et" => DocumentKind::Excel,
         "ppt" | "pptx" => DocumentKind::PowerPoint,
         _ => DocumentKind::Unknown,
     }
@@ -245,6 +246,14 @@ mod tests {
             let path = Path::new(&path_string);
             assert_eq!(detect_document_kind(path), DocumentKind::Image);
         }
+    }
+
+    #[test]
+    fn detects_wps_spreadsheet_as_excel() {
+        assert_eq!(
+            detect_document_kind(Path::new("C:\\tmp\\sample.et")),
+            DocumentKind::Excel
+        );
     }
 
     #[test]

@@ -167,10 +167,10 @@ pub const DOCUMENT_KINDS: &[(&str, &str, &[&str], bool, bool, &str)] = &[
     (
         "excel",
         "Excel",
-        &["xls", "xlsx"],
+        &["xls", "xlsx", "et"],
         true,
         true,
-        "依赖本机 Office 转 PDF；支持工作表缩放（excelScaleMode）与方向（excelOrientation）覆盖",
+        "依赖本机 Office 转 PDF；支持 WPS 表格（et）与 WPS 嵌入单元格图片（DISPIMG），自动转为标准图片后导出；支持工作表缩放（excelScaleMode）与方向（excelOrientation）覆盖",
     ),
     (
         "powerpoint",

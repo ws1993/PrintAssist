@@ -62,23 +62,41 @@ pub fn print_office_to_printer_with_options(
         return Err("Excel/PowerPoint 自定义页码请走 PDF 路径".to_string());
     }
 
-    let _apartment = ComApartment::enter()?;
-    let absolute_input = absolute_path_text(path)?;
+    // WPS 嵌入单元格图片（DISPIMG）先归一化成标准浮动图片，再交 Excel COM。
+    let prepared_excel = if kind == DocumentKind::Excel {
+        Some(super::xlsx_wps::prepare_excel_input_or_original(path))
+    } else {
+        None
+    };
+    let effective_input = prepared_excel
+        .as_ref()
+        .map(|prepared| prepared.open_path().to_path_buf())
+        .unwrap_or_else(|| path.to_path_buf());
 
-    match kind {
-        DocumentKind::Word => print_word(
-            &absolute_input,
-            printer_name,
-            copy_count,
-            custom_pages,
-            page_range_expression,
-        ),
-        DocumentKind::Excel => {
-            print_excel(&absolute_input, printer_name, copy_count, excel_options)
+    let result = (|| {
+        let _apartment = ComApartment::enter()?;
+        let absolute_input = absolute_path_text(&effective_input)?;
+
+        match kind {
+            DocumentKind::Word => print_word(
+                &absolute_input,
+                printer_name,
+                copy_count,
+                custom_pages,
+                page_range_expression,
+            ),
+            DocumentKind::Excel => {
+                print_excel(&absolute_input, printer_name, copy_count, excel_options)
+            }
+            DocumentKind::PowerPoint => print_powerpoint(&absolute_input, printer_name, copy_count),
+            _ => Err("不是 Office 文档".to_string()),
         }
-        DocumentKind::PowerPoint => print_powerpoint(&absolute_input, printer_name, copy_count),
-        _ => Err("不是 Office 文档".to_string()),
+    })();
+
+    if let Some(prepared) = &prepared_excel {
+        prepared.cleanup();
     }
+    result
 }
 
 fn print_word(

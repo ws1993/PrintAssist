@@ -248,7 +248,7 @@ pub async fn pick_files(app: AppHandle) -> Result<Vec<String>, String> {
                 "pdf", // images
                 "png", "jpg", "jpeg", "jpe", "jfif", "bmp", "dib", "tif", "tiff", "gif", "webp",
                 "ico", "heic", "heif", "avif", "emf", "wmf", // text / office
-                "txt", "log", "md", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+                "txt", "log", "md", "doc", "docx", "xls", "xlsx", "et", "ppt", "pptx",
             ],
         )
         .blocking_pick_files();
