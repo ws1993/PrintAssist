@@ -57,4 +57,15 @@ describe('诊断信息文本', () => {
     });
     expect(blank).toContain('当前打印机：未选择');
   });
+
+  it('运行中时附加内置 MCP 端点，未运行时省略该行', () => {
+    const running = buildDiagnosticsText({
+      appVersion: '1.0.16',
+      userAgent: EDGE_UA,
+      mcpEndpoint: 'http://127.0.0.1:38471/mcp',
+    });
+    expect(running).toContain('内置 MCP：http://127.0.0.1:38471/mcp');
+    const stopped = buildDiagnosticsText({ appVersion: '1.0.16', userAgent: EDGE_UA });
+    expect(stopped).not.toContain('内置 MCP');
+  });
 });

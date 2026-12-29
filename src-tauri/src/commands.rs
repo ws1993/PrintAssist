@@ -302,6 +302,14 @@ pub async fn run_print_batch(
     app: AppHandle,
     request: PrintBatchRequest,
 ) -> Result<PrintBatchResult, String> {
+    run_print_batch_core(app, request).await
+}
+
+/// 打印批次核心入口：Tauri 命令与内置 MCP 服务共用，保证两条入口的执行语义一致。
+pub async fn run_print_batch_core(
+    app: AppHandle,
+    request: PrintBatchRequest,
+) -> Result<PrintBatchResult, String> {
     let control = Arc::new(BatchControl::new());
     {
         let mut slot = active_batch_slot()
@@ -403,6 +411,14 @@ impl Drop for ActiveBatchGuard {
             *slot = None;
         }
     }
+}
+
+/// 当前是否有打印批次占用（供 MCP 提前提示）。
+pub fn is_batch_busy() -> bool {
+    active_batch_slot()
+        .lock()
+        .map(|slot| slot.is_some())
+        .unwrap_or(true)
 }
 
 fn with_active_batch(action: impl FnOnce(&BatchControl)) -> Result<(), String> {
@@ -765,6 +781,74 @@ pub struct DocumentProbeResult {
     pub page_range_supported: Option<bool>,
 }
 
+/// 文档信息探测核心：Tauri 命令与内置 MCP 共用。
+///
+/// 调用方必须先完成路径授权：命令入口校验会话授权集合；MCP 入口只对调用方
+/// 明确传入并已登记的路径调用本函数。
+pub fn probe_document_info_core(
+    path: &str,
+    password: Option<&str>,
+) -> Result<DocumentProbeResult, String> {
+    let p = Path::new(path);
+    if !p.exists() {
+        return Ok(DocumentProbeResult {
+            page_count: None,
+            page_range_supported: None,
+        });
+    }
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+
+    // 1. PDF page count via the shared lenient loader.
+    //    密码问题必须冒泡给前端（触发密码输入框），其它解析失败保持原有「待测」行为。
+    if ext == "pdf" {
+        match crate::documents::pdf_load::count_pdf_pages(p, password) {
+            Ok(count) => {
+                return Ok(DocumentProbeResult {
+                    page_count: Some(count.pages),
+                    page_range_supported: Some(count.page_range_supported),
+                });
+            }
+            Err(error) if crate::documents::pdf_load::is_password_error(&error) => {
+                return Err(error);
+            }
+            Err(_) => {}
+        }
+    }
+
+    // 2. Images are single page
+    let image_exts = [
+        "png", "jpg", "jpeg", "jpe", "jfif", "bmp", "dib", "tif", "tiff", "gif", "webp", "ico",
+        "heic", "heif", "avif", "emf", "wmf",
+    ];
+    if image_exts.contains(&ext.as_str()) {
+        return Ok(DocumentProbeResult {
+            page_count: Some(1),
+            page_range_supported: None,
+        });
+    }
+
+    // 3. Plain text files: stream byte chunks up to 16 MB so large .log files
+    // never trigger multi-hundred-MB UTF-8 allocations on queue entry.
+    // `.md` 故意不在此列：它的页数来自真实分页 PDF，由预览准备阶段给出。
+    if matches!(ext.as_str(), "txt" | "log") {
+        if let Ok(pages) = estimate_text_file_pages(p) {
+            return Ok(DocumentProbeResult {
+                page_count: Some(pages),
+                page_range_supported: None,
+            });
+        }
+    }
+
+    Ok(DocumentProbeResult {
+        page_count: None,
+        page_range_supported: None,
+    })
+}
+
 #[tauri::command]
 pub async fn probe_document_info(
     path: String,
@@ -778,64 +862,7 @@ pub async fn probe_document_info(
                 "该文件不在本次会话的授权范围内，请先在应用内重新选择或拖入该文件".to_string(),
             );
         }
-        let p = Path::new(&path);
-        if !p.exists() {
-            return Ok(DocumentProbeResult {
-                page_count: None,
-                page_range_supported: None,
-            });
-        }
-        let ext = p
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_lowercase();
-
-        // 1. PDF page count via the shared lenient loader.
-        //    密码问题必须冒泡给前端（触发密码输入框），其它解析失败保持原有「待测」行为。
-        if ext == "pdf" {
-            match crate::documents::pdf_load::count_pdf_pages(p, password.as_deref()) {
-                Ok(count) => {
-                    return Ok(DocumentProbeResult {
-                        page_count: Some(count.pages),
-                        page_range_supported: Some(count.page_range_supported),
-                    });
-                }
-                Err(error) if crate::documents::pdf_load::is_password_error(&error) => {
-                    return Err(error);
-                }
-                Err(_) => {}
-            }
-        }
-
-        // 2. Images are single page
-        let image_exts = [
-            "png", "jpg", "jpeg", "jpe", "jfif", "bmp", "dib", "tif", "tiff", "gif", "webp", "ico",
-            "heic", "heif", "avif", "emf", "wmf",
-        ];
-        if image_exts.contains(&ext.as_str()) {
-            return Ok(DocumentProbeResult {
-                page_count: Some(1),
-                page_range_supported: None,
-            });
-        }
-
-        // 3. Plain text files: stream byte chunks up to 16 MB so large .log files
-        // never trigger multi-hundred-MB UTF-8 allocations on queue entry.
-        // `.md` 故意不在此列：它的页数来自真实分页 PDF，由预览准备阶段给出。
-        if matches!(ext.as_str(), "txt" | "log") {
-            if let Ok(pages) = estimate_text_file_pages(p) {
-                return Ok(DocumentProbeResult {
-                    page_count: Some(pages),
-                    page_range_supported: None,
-                });
-            }
-        }
-
-        Ok(DocumentProbeResult {
-            page_count: None,
-            page_range_supported: None,
-        })
+        probe_document_info_core(&path, password.as_deref())
     })
     .await
     .map_err(|error| format!("文档信息探测任务失败：{error}"))?

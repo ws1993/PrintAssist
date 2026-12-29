@@ -42,6 +42,8 @@ jobs:
           CHANGELOG_HEAD: ${{ github.sha }}
           CHANGELOG_MESSAGE: ${{ github.event_name == 'pull_request' && github.event.pull_request.title || github.event.head_commit.message }}
         run: node scripts/changelog-policy.mjs check
+      - name: Check capability manifest sync
+        run: npm run capabilities:check
       - name: Lint frontend
         run: npm run lint
       - name: Check UI rules

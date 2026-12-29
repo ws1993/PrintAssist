@@ -17,6 +17,8 @@
     "pdfium:fetch": "node scripts/fetch-pdfium.mjs",
     "printer:probe": "cargo run --manifest-path src-tauri/Cargo.toml --bin printer_probe",
     "prepare": "node scripts/install-git-hooks.mjs",
+    "capabilities:gen": "node scripts/capabilities.mjs gen",
+    "capabilities:check": "node scripts/capabilities.mjs check",
     "changelog:check": "node scripts/changelog-policy.mjs check",
     "release:notes": "node scripts/release-notes.mjs"
   },

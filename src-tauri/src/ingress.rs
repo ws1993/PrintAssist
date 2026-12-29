@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-const SUPPORTED_EXTENSIONS: &[&str] = &[
+pub const SUPPORTED_EXTENSIONS: &[&str] = &[
     "pdf", // images
     "png", "jpg", "jpeg", "jpe", "jfif", "bmp", "dib", "tif", "tiff", "gif", "webp", "ico", "heic",
     "heif", "avif", "emf", "wmf", // text / office
@@ -59,7 +59,7 @@ pub fn is_supported_file(path: &Path) -> bool {
 use std::cmp::Ordering;
 
 /// 与 Windows 资源管理器一致的自然排序：数字段按数值比较，数值相等时前导零更多者靠前。
-fn natural_compare(left: &str, right: &str) -> Ordering {
+pub fn natural_compare(left: &str, right: &str) -> Ordering {
     let left_lower = left.to_lowercase();
     let right_lower = right.to_lowercase();
     let mut left_chars = left_lower.chars().peekable();

@@ -51,16 +51,22 @@ export interface DiagnosticsInput {
   appVersion: string;
   userAgent: string;
   selectedPrinterName?: string | null;
+  /** 内置 MCP 服务端点；未运行时省略。 */
+  mcpEndpoint?: string | null;
 }
 
 /** 复制到剪贴板的诊断文本，贴进 Issue 即可复现运行环境。 */
 export function buildDiagnosticsText(input: DiagnosticsInput): string {
   const runtime = describeRuntime(input.userAgent);
-  return [
+  const lines = [
     '打印助手 PrintAssist 诊断信息',
     `应用版本：v${input.appVersion}`,
     `系统版本：${runtime.system}`,
     `渲染引擎：${runtime.webview}`,
     `当前打印机：${input.selectedPrinterName?.trim() || '未选择'}`,
-  ].join('\n');
+  ];
+  if (input.mcpEndpoint) {
+    lines.push(`内置 MCP：${input.mcpEndpoint}`);
+  }
+  return lines.join('\n');
 }

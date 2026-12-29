@@ -489,6 +489,50 @@ export async function getLogStatus(): Promise<LogStatus | null> {
   return invokeCommand<LogStatus>('get_log_status');
 }
 
+export interface McpStatus {
+  running: boolean;
+  enabled: boolean;
+  port: number;
+  defaultPort: number;
+  portOverriddenByEnv: boolean;
+  endpoint: string;
+  healthEndpoint: string;
+  startedAt: number | null;
+  lastError?: string;
+}
+
+/** 读取内置 MCP 服务状态；浏览器预览（非 Tauri 运行时）返回 null。 */
+export async function getMcpStatus(): Promise<McpStatus | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return invokeCommand<McpStatus>('get_mcp_status');
+}
+
+/** 启动内置 MCP 服务并持久化开启状态。 */
+export async function startMcpServer(): Promise<McpStatus> {
+  if (!isTauriRuntime()) {
+    throw new Error('当前不在桌面运行时中，无法启动 MCP 服务');
+  }
+  return invokeCommand<McpStatus>('start_mcp_server');
+}
+
+/** 停止内置 MCP 服务并持久化关闭状态。 */
+export async function stopMcpServer(): Promise<McpStatus> {
+  if (!isTauriRuntime()) {
+    throw new Error('当前不在桌面运行时中，无法停止 MCP 服务');
+  }
+  return invokeCommand<McpStatus>('stop_mcp_server');
+}
+
+/** 修改内置 MCP 监听端口并持久化；若服务运行中会立即重启到新端口。 */
+export async function setMcpPort(port: number): Promise<McpStatus> {
+  if (!isTauriRuntime()) {
+    throw new Error('当前不在桌面运行时中，无法修改 MCP 端口');
+  }
+  return invokeCommand<McpStatus>('set_mcp_port', { port });
+}
+
 /** 设置日志保留时长（14 / 30 / 90 / 180 天），返回更新后的状态。 */
 export async function setLogRetentionDays(days: number): Promise<LogStatus> {
   if (!isTauriRuntime()) {
