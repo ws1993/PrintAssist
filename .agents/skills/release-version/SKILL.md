@@ -35,8 +35,9 @@ Tag must be `v` + exact package version, e.g. version `1.0.0` → tag `v1.0.0`.
 | `src-tauri/Cargo.toml` | `[package] version` only (never `rust-version` or dependency versions) |
 | `src-tauri/Cargo.lock` | `name = "print-assist"` package `version` |
 | `src-tauri/tauri.conf.json` | top-level `"version"` |
+| `docs/capabilities.json` | `metadata.version`（生成物，由 `npm run capabilities:gen` 重新生成） |
 
-`bump_version.py` also finalizes `CHANGELOG.md` into a `## [X.Y.Z] - YYYY-MM-DD` section and opens a new `## [未发布]` section. The Release workflow extracts the matching section into the GitHub Release body.
+`bump_version.py` also finalizes `CHANGELOG.md` into a `## [X.Y.Z] - YYYY-MM-DD` section and opens a new `## [未发布]` section, and regenerates `docs/capabilities.json` via `node scripts/capabilities.mjs gen`（等价 `npm run capabilities:gen`）。The Release workflow extracts the matching section into the GitHub Release body.
 
 Prefer the helper script (Python 3):
 
@@ -44,7 +45,7 @@ Prefer the helper script (Python 3):
 python .agents/skills/release-version/scripts/bump_version.py 1.0.0
 ```
 
-If the script fails because CHANGELOG.md is missing or its unreleased section is empty, fix CHANGELOG.md first. For any other failure, edit the five files manually with the same rules and finalize CHANGELOG.md the same way.
+If the script fails because CHANGELOG.md is missing or its unreleased section is empty, fix CHANGELOG.md first. For any other failure, edit the version files manually with the same rules, finalize CHANGELOG.md the same way, and run `npm run capabilities:gen`.
 
 ## Preconditions (stop if unmet)
 
@@ -52,7 +53,7 @@ If the script fails because CHANGELOG.md is missing or its unreleased section is
 2. Target version is valid semver: `MAJOR.MINOR.PATCH` (optional prerelease like `1.0.0-beta.1` only if user explicitly asks).
 3. Strip a leading `v` from user input (`v1.0.0` → `1.0.0`).
 4. Tag `vX.Y.Z` must not already exist locally or on `origin` (`git rev-parse vX.Y.Z`, `git ls-remote --tags origin vX.Y.Z`).
-5. Confirm current versions in the five files are consistent before bumping; if inconsistent, fix them to the new version anyway and note it in the summary.
+5. Confirm current versions in the version files (plus `docs/capabilities.json`) are consistent before bumping; if inconsistent, fix them to the new version anyway and note it in the summary.
 6. `CHANGELOG.md` has a non-empty `## [未发布]` section for this release. If it is empty, fill it with the user-visible changes (or ask the user) before bumping.
 
 If the user did not specify a version, ask for it. Do not invent a bump.
@@ -67,7 +68,7 @@ Release Progress:
 - [ ] Preflight git/tag checks
 - [ ] Verify CHANGELOG.md has a non-empty [未发布] section
 - [ ] Bump version files and finalize CHANGELOG.md
-- [ ] Verify all five files show new version
+- [ ] Verify all version files and `docs/capabilities.json` show the new version
 - [ ] Commit version bump
 - [ ] Create annotated tag vX.Y.Z
 - [ ] Push branch and tag
@@ -100,17 +101,17 @@ Verify with:
 
 ```bash
 python -c "import json; from pathlib import Path; print(json.loads(Path('package.json').read_text())['version']); print(json.loads(Path('package-lock.json').read_text())['version']); print(json.loads(Path('package-lock.json').read_text())['packages']['']['version']); print(json.loads(Path('src-tauri/tauri.conf.json').read_text())['version'])"
-# Cargo.toml [package] version and Cargo.lock print-assist block must match X.Y.Z
+# Cargo.toml [package] version、Cargo.lock print-assist block 与 docs/capabilities.json metadata.version 均须为 X.Y.Z
 ```
 
-`bump_version.py` also finalizes `CHANGELOG.md`: it renames the `## [未发布]` section to `## [X.Y.Z] - <date>` and adds a fresh empty `## [未发布]` section. The Release workflow builds the GitHub Release body from the `## [X.Y.Z]` section, so the unreleased section must list this release's user-visible changes. If it is missing or empty, the script stops before changing any file.
+`bump_version.py` also finalizes `CHANGELOG.md`: it renames the `## [未发布]` section to `## [X.Y.Z] - <date>` and adds a fresh empty `## [未发布]` section. It also regenerates `docs/capabilities.json`（等价 `npm run capabilities:gen`），使其 `metadata.version` 跟随新版本；生成失败会中止并提示先修好生成器。The Release workflow builds the GitHub Release body from the `## [X.Y.Z]` section, so the unreleased section must list this release's user-visible changes. If it is missing or empty, the script stops before changing any file.
 
 ### 4. Commit
 
-Stage the version files and the finalized `CHANGELOG.md`:
+Stage the version files, the regenerated capability manifest and the finalized `CHANGELOG.md`:
 
 ```bash
-git add package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json CHANGELOG.md
+git add package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json docs/capabilities.json CHANGELOG.md
 ```
 
 Commit message (conventional style):

@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import re
+import subprocess
 from pathlib import Path
 
 SEMVER_PATTERN = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.\-]+)?$")
@@ -111,6 +112,39 @@ def update_cargo_lock(path: Path, new_version: str) -> None:
         updated = updated.replace("\n", "\r\n")
     path.write_text(updated, encoding="utf-8", newline="")
 
+
+
+def regenerate_capabilities_manifest(root: Path) -> None:
+    """Regenerate docs/capabilities.json so its metadata.version follows the bump.
+
+    Equivalent to `npm run capabilities:gen`; runs node directly so the npm.cmd
+    shim is not needed on Windows. The manifest is generated from
+    src-tauri/src/capabilities.rs, so it must run after Cargo.toml is bumped.
+    """
+    script = root / "scripts" / "capabilities.mjs"
+    if not script.is_file():
+        raise SystemExit(f"Missing capability manifest generator: {script}")
+    try:
+        result = subprocess.run(
+            ["node", str(script), "gen"],
+            cwd=root,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+        )
+    except FileNotFoundError as error:
+        raise SystemExit(
+            "node is required to regenerate docs/capabilities.json: "
+            f"{error}"
+        )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        raise SystemExit(
+            "Failed to regenerate docs/capabilities.json "
+            "(node scripts/capabilities.mjs gen):\n"
+            f"{detail}\n"
+            "Fix the generator, then run `npm run capabilities:gen` manually."
+        )
 
 
 def finalize_changelog(root: Path, new_version: str) -> None:
@@ -220,6 +254,7 @@ def main(argv: list[str] | None = None) -> int:
     update_cargo_toml(cargo_toml, new_version)
     update_cargo_lock(cargo_lock, new_version)
     replace_first_json_version(tauri_conf, new_version)
+    regenerate_capabilities_manifest(root)
 
     print(f"Bumped app version to {new_version} in:")
     print("  package.json")
@@ -227,6 +262,7 @@ def main(argv: list[str] | None = None) -> int:
     print("  src-tauri/Cargo.toml")
     print("  src-tauri/Cargo.lock")
     print("  src-tauri/tauri.conf.json")
+    print("  docs/capabilities.json (regenerated via capabilities:gen)")
     print(f"Finalized CHANGELOG.md: [{new_version}] section created")
     print(f"Tag should be: v{new_version}")
     return 0
