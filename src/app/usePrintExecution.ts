@@ -329,7 +329,7 @@ export function usePrintExecution({
   };
 
   const confirmOfficePrinting = async (payloads: PrintQueueItemPayload[]): Promise<boolean> => {
-    const hasOffice = payloads.some((item) => /\.(doc|docx|xls|xlsx|ppt|pptx)$/i.test(item.path));
+    const hasOffice = payloads.some((item) => /\.(doc|docx|xls|xlsx|et|ppt|pptx)$/i.test(item.path));
     if (hasOffice && !allowAssociationFallback) {
       const confirmed = await new Promise<boolean>((resolve) => {
         modal.confirm({

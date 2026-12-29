@@ -70,6 +70,7 @@ const SUPPORTED_EXTENSIONS: Record<string, SupportedDocumentKind> = {
   docx: 'word',
   xls: 'excel',
   xlsx: 'excel',
+  et: 'excel',
   ppt: 'powerpoint',
   pptx: 'powerpoint',
 };
