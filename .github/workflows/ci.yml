@@ -28,7 +28,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
-          key: ci
+          # 与 Release 共用 shared-key，tag 运行可恢复 main 分支上的缓存
+          shared-key: tauri-windows
       - name: Cache PDFium runtime DLL
         uses: actions/cache@v4
         with:
@@ -58,3 +59,6 @@ jobs:
         run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
       - name: Rust test
         run: cargo test --manifest-path src-tauri/Cargo.toml
+      - name: Warm release profile cache
+        if: github.event_name == 'push'
+        run: cargo build --release --manifest-path src-tauri/Cargo.toml

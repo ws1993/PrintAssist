@@ -16,14 +16,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.97.1
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
-          key: release
+          # 与 CI 共用 shared-key：tag 运行可恢复 main 分支上的缓存
+          shared-key: tauri-windows
+          # tag 作用域的缓存其他 tag 读不到，保存只会白花 56 秒与配额
+          save-if: false
       - name: Cache PDFium runtime DLL
         uses: actions/cache@v4
         with:
