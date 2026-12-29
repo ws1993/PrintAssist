@@ -209,8 +209,7 @@ fn write_retention_days(dir: &Path, days: u32) -> Result<(), String> {
 /// 单条日志压成一行：换行转义为字面量 `\n`，过长截断，避免单条大对象撑爆文件。
 fn sanitize(value: &str, max_len: usize) -> String {
     let mut result = String::new();
-    let mut count = 0_usize;
-    for ch in value.chars() {
+    for (count, ch) in value.chars().enumerate() {
         if count >= max_len {
             result.push('…');
             break;
@@ -221,7 +220,6 @@ fn sanitize(value: &str, max_len: usize) -> String {
             '\t' => result.push(' '),
             other => result.push(other),
         }
-        count += 1;
     }
     result
 }

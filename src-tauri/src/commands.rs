@@ -539,11 +539,8 @@ pub async fn check_for_app_update(proxy: Option<ProxyConfig>) -> Result<UpdateCh
             if let Some(ref custom_url) = proxy_config.custom_proxy_url {
                 let mut proxy = reqwest::Proxy::all(custom_url)
                     .map_err(|error| format!("创建自定义代理失败：{error}"))?;
-                match (&proxy_config.username, &proxy_config.password) {
-                    (Some(user), Some(pass)) => {
-                        proxy = proxy.basic_auth(user.as_str(), pass.as_str());
-                    }
-                    _ => {}
+                if let (Some(user), Some(pass)) = (&proxy_config.username, &proxy_config.password) {
+                    proxy = proxy.basic_auth(user.as_str(), pass.as_str());
                 }
                 client_builder = client_builder.proxy(proxy);
             } else {
@@ -648,11 +645,8 @@ pub async fn download_and_install_update(
             if let Some(ref custom_url) = proxy_config.custom_proxy_url {
                 let mut proxy = reqwest::Proxy::all(custom_url)
                     .map_err(|error| format!("创建自定义代理失败：{error}"))?;
-                match (&proxy_config.username, &proxy_config.password) {
-                    (Some(user), Some(pass)) => {
-                        proxy = proxy.basic_auth(user.as_str(), pass.as_str());
-                    }
-                    _ => {}
+                if let (Some(user), Some(pass)) = (&proxy_config.username, &proxy_config.password) {
+                    proxy = proxy.basic_auth(user.as_str(), pass.as_str());
                 }
                 client_builder = client_builder.proxy(proxy);
             } else {
@@ -924,7 +918,7 @@ fn estimate_text_file_pages(path: &Path) -> std::io::Result<u32> {
         sampled_lines
     };
 
-    let pages = ((estimated_lines + 59) / 60).clamp(1, u64::from(u32::MAX)) as u32;
+    let pages = estimated_lines.div_ceil(60).clamp(1, u64::from(u32::MAX)) as u32;
     Ok(pages)
 }
 
@@ -952,7 +946,7 @@ pub async fn probe_file_times(paths: Vec<String>) -> Result<Vec<FileTimeInfo>, S
             .collect::<Vec<_>>()
     })
     .await
-    .map(|result| Ok(result))
+    .map(Ok)
     .map_err(|error| format!("文件时间读取任务失败：{error}"))?
 }
 
@@ -1020,7 +1014,7 @@ mod tests {
         std::fs::write(&file, b"%PDF-1.4").expect("write temp file");
         let text = file.to_string_lossy().to_string();
 
-        authorize_paths(&[text.clone()]);
+        authorize_paths(std::slice::from_ref(&text));
 
         assert!(is_path_authorized(&text), "登记后的原始写法必须通过");
         // 正斜杠写法在 Windows 上指向同一文件，规范化后应等价。

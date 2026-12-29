@@ -10,7 +10,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const DEFAULT_PREVIEW_MAX_EDGE: u32 = 240;
@@ -100,7 +100,16 @@ fn prepare_document_preview_blocking(
 
     match kind {
         DocumentKind::Pdf => {
+            let started_at = Instant::now();
             let page_count = pdf_page_count(&source_path, password.as_deref())?;
+            crate::logging::info(
+                "preview",
+                &format!(
+                    "pdf-page-count pages={page_count} ms={} path={}",
+                    started_at.elapsed().as_millis(),
+                    source_path.display()
+                ),
+            );
             Ok(PreparedDocumentPreview {
                 pdf_path: source_path.to_string_lossy().into_owned(),
                 page_count,
@@ -165,6 +174,8 @@ fn prepare_office_preview(
         .map_err(|error| format!("无法解析 Office 源文件路径: {error}"))?;
     let fingerprint = source_fingerprint(&source_path, excel_options)?;
     let cache_key = (fingerprint.path.clone(), fingerprint.excel_options);
+    let started_at = Instant::now();
+    let source_label = fingerprint.path.display().to_string();
 
     // 1. Fast in-memory hit (lock held only for HashMap lookup).
     {
@@ -176,6 +187,15 @@ fn prepare_office_preview(
                 && Path::new(&cached.prepared.pdf_path).is_file()
                 && cached.prepared.page_count > 0
             {
+                crate::logging::info(
+                    "preview",
+                    &format!(
+                        "preview-hit memory {} ms={} path={}",
+                        cached.prepared.page_count,
+                        started_at.elapsed().as_millis(),
+                        source_label
+                    ),
+                );
                 return Ok(cached.prepared.clone());
             }
         }
@@ -185,6 +205,15 @@ fn prepare_office_preview(
 
     // 2. Persistent cross-process disk cache hit (survives app restarts).
     if let Some(disk_hit) = try_load_cached_pdf(&cache_key, &fingerprint, &cache_path) {
+        crate::logging::info(
+            "preview",
+            &format!(
+                "preview-hit disk {} ms={} path={}",
+                disk_hit.page_count,
+                started_at.elapsed().as_millis(),
+                source_label
+            ),
+        );
         return Ok(disk_hit);
     }
 
@@ -196,10 +225,21 @@ fn prepare_office_preview(
     // Double-check after acquiring the conversion lock in case a concurrent request
     // for the exact same document+options just finished converting.
     if let Some(disk_hit) = try_load_cached_pdf(&cache_key, &fingerprint, &cache_path) {
+        crate::logging::info(
+            "preview",
+            &format!(
+                "preview-hit disk-after-lock {} ms={} path={}",
+                disk_hit.page_count,
+                started_at.elapsed().as_millis(),
+                source_label
+            ),
+        );
         return Ok(disk_hit);
     }
 
+    let convert_started_at = Instant::now();
     let generated_pdf = convert_office_to_pdf_with_options(&fingerprint.path, kind, excel_options)?;
+    let convert_ms = convert_started_at.elapsed().as_millis();
     move_to_preview_cache(&generated_pdf, &cache_path)?;
     let page_count = match pdf_page_count(&cache_path, None) {
         Ok(page_count) => page_count,
@@ -212,6 +252,13 @@ fn prepare_office_preview(
         pdf_path: cache_path.to_string_lossy().into_owned(),
         page_count,
     };
+    crate::logging::info(
+        "preview",
+        &format!(
+            "preview-miss convert_ms={convert_ms} pages={page_count} total_ms={} path={source_label}",
+            started_at.elapsed().as_millis()
+        ),
+    );
 
     if let Ok(mut cache) = office_preview_cache().lock() {
         if let Some(previous) = cache.insert(
@@ -444,12 +491,85 @@ fn move_to_preview_cache(generated: &Path, destination: &Path) -> Result<(), Str
     }
 }
 
+/// 页数缓存键：路径 + 大小 + 修改时间 + 密码。任一变化即视为不同文档。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct PageCountCacheKey {
+    path: PathBuf,
+    size: u64,
+    modified: SystemTime,
+    password: Option<String>,
+}
+
+const PDF_PAGE_COUNT_CACHE_CAPACITY: usize = 128;
+
+static PDF_PAGE_COUNT_CACHE: OnceLock<Mutex<HashMap<PageCountCacheKey, u32>>> = OnceLock::new();
+
+fn pdf_page_count_cache() -> &'static Mutex<HashMap<PageCountCacheKey, u32>> {
+    PDF_PAGE_COUNT_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn page_count_cache_key(path: &Path, password: Option<&str>) -> Option<PageCountCacheKey> {
+    let metadata = fs::metadata(path).ok()?;
+    let modified = metadata.modified().ok()?;
+    Some(PageCountCacheKey {
+        path: path.to_path_buf(),
+        size: metadata.len(),
+        modified,
+        password: password.map(str::to_owned),
+    })
+}
+
 fn pdf_page_count(path: &Path, password: Option<&str>) -> Result<u32, String> {
+    let cache_key = page_count_cache_key(path, password);
+    if let Some(key) = cache_key.as_ref() {
+        if let Ok(cache) = pdf_page_count_cache().lock() {
+            if let Some(pages) = cache.get(key) {
+                return Ok(*pages);
+            }
+        }
+    }
     // Shared lenient loader: files with a broken tail would otherwise fail here
     // even though WinRT renders them fine.
     let count = crate::documents::pdf_load::count_pdf_pages(path, password)
         .map_err(|error| format!("无法读取预览 PDF（{}）: {error}", path.display()))?;
+    if let Some(key) = cache_key {
+        if let Ok(mut cache) = pdf_page_count_cache().lock() {
+            if cache.len() >= PDF_PAGE_COUNT_CACHE_CAPACITY {
+                cache.clear();
+            }
+            cache.insert(key, count.pages);
+        }
+    }
     Ok(count.pages)
+}
+
+#[cfg(test)]
+mod page_count_cache_tests {
+    use super::*;
+
+    #[test]
+    fn page_count_cache_key_tracks_size_and_password() {
+        let dir = std::env::temp_dir().join(format!(
+            "printassist-page-count-cache-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("probe.pdf");
+        fs::write(&path, b"%PDF-1.4").expect("write probe");
+
+        let first = page_count_cache_key(&path, None).expect("key");
+        let same = page_count_cache_key(&path, None).expect("key");
+        assert_eq!(first, same);
+
+        fs::write(&path, b"%PDF-1.4%extra").expect("rewrite probe");
+        let changed = page_count_cache_key(&path, None).expect("key");
+        assert_ne!(first, changed);
+
+        let with_password = page_count_cache_key(&path, Some("secret")).expect("key");
+        assert_ne!(changed, with_password);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 #[tauri::command]
@@ -473,12 +593,21 @@ fn render_document_preview_page_blocking(
     max_edge: Option<u32>,
     password: Option<String>,
 ) -> Result<RenderedPreviewPage, String> {
-    winrt_preview::render_page(
+    let started_at = Instant::now();
+    let rendered = winrt_preview::render_page(
         &path,
         page_number,
         normalized_max_edge(max_edge),
         password.as_deref(),
-    )
+    )?;
+    crate::logging::info(
+        "preview",
+        &format!(
+            "preview-render page={page_number} ms={} path={path}",
+            started_at.elapsed().as_millis()
+        ),
+    );
+    Ok(rendered)
 }
 
 #[cfg(not(windows))]
@@ -538,7 +667,7 @@ fn preview_dimensions(
 fn encode_base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-    let mut encoded = String::with_capacity(((bytes.len() + 2) / 3) * 4);
+    let mut encoded = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let first = chunk[0];
         let second = chunk.get(1).copied().unwrap_or(0);

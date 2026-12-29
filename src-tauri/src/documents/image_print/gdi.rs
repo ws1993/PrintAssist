@@ -185,7 +185,7 @@ fn create_dib_bitmap(hdc: HDC, image: &DecodedImage) -> Result<HBITMAP, String> 
         biHeight: -(image.height as i32),
         biPlanes: 1,
         biBitCount: 32,
-        biCompression: BI_RGB.0 as u32,
+        biCompression: BI_RGB.0,
         biSizeImage: 0,
         biXPelsPerMeter: 0,
         biYPelsPerMeter: 0,

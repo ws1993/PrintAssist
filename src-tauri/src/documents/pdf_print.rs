@@ -38,6 +38,7 @@ const MAX_RENDER_EDGE_PX: u32 = 5000;
 /// Prints a PDF while preserving per-page orientation, honoring `scale_mode`,
 /// `color_mode`, and optional 1-based `selected_pages` without materializing
 /// all 300 DPI bitmaps in RAM at once.
+#[allow(clippy::too_many_arguments)]
 pub fn print_pdf_to_printer(
     file_path: &Path,
     printer_name: &str,
@@ -516,8 +517,8 @@ mod tests {
     fn destination_pixels_scale_with_dpi_and_cap_edge() {
         let (width, height) = destination_pixels_for_page(792.0, 612.0, 300);
         // 792 * 300/96 = 2475
-        assert!(width >= 2400 && width <= 2600, "width={width}");
-        assert!(height >= 1800 && height <= 2000, "height={height}");
+        assert!((2400..=2600).contains(&width), "width={width}");
+        assert!((1800..=2000).contains(&height), "height={height}");
 
         let (capped_width, capped_height) = destination_pixels_for_page(20000.0, 10000.0, 300);
         assert!(capped_width <= MAX_RENDER_EDGE_PX);

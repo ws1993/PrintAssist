@@ -451,7 +451,7 @@ fn extract_dispimg_id(text: &str) -> Option<String> {
         }
     }
     let rest = &text[found?..];
-    let quote_index = rest.find(|ch| ch == '"' || ch == '\'')?;
+    let quote_index = rest.find(['"', '\''])?;
     let quote = rest.as_bytes()[quote_index];
     let after = &rest[quote_index + 1..];
     let end = after.as_bytes().iter().position(|&b| b == quote)?;
@@ -719,7 +719,7 @@ fn rewrite_sheet_dispimg(
         let converted = match (dispimg_id_from_cell_inner(cell_inner), cell_reference) {
             (Some(image_id), Some(reference)) => id_map
                 .get(&image_id)
-                .and_then(|media_path| parse_cell_ref(&reference).map(|pos| (media_path, pos)))
+                .zip(parse_cell_ref(&reference))
                 .map(|(media_path, (row, column))| {
                     let (to_row, to_col) = match merge_bounds_for(&merges, row, column) {
                         Some((end_row, end_col)) => (end_row + 1, end_col + 1),
@@ -1023,16 +1023,17 @@ fn attach_anchors(
     let rels_path = format!("{drawing_dir}/_rels/{drawing_file}.rels");
     let existing_rels_xml = entry_text(entries, &rels_path).unwrap_or_default();
     let mut relationships = parse_relationships(&existing_rels_xml);
-    let mut next_rid = next_relationship_number(&relationships);
+    let first_rid = next_relationship_number(&relationships);
 
-    let mut shape_id = match existing_drawing_xml {
+    let first_shape_id = match existing_drawing_xml {
         Some(xml) => next_shape_id(xml),
         None => 2,
     };
 
     let mut new_rels = String::new();
     let mut new_anchors = String::new();
-    for anchor in anchors {
+    for (offset, anchor) in anchors.iter().enumerate() {
+        let offset = offset as u32;
         let extension = anchor
             .media_path
             .rsplit_once('.')
@@ -1042,8 +1043,7 @@ fn attach_anchors(
             .ok_or_else(|| format!("不支持的图片类型：{}（{}）", extension, anchor.media_path))?;
         ensure_content_type_default(entries, &extension, content_type)?;
 
-        let embed_rid = format!("rId{next_rid}");
-        next_rid += 1;
+        let embed_rid = format!("rId{}", first_rid + offset);
         let target = relative_target(&drawing_dir, &anchor.media_path);
         new_rels.push_str(&format!(
             "<Relationship Id=\"{}\" Type=\"{}\" Target=\"{}\"/>",
@@ -1052,8 +1052,11 @@ fn attach_anchors(
             escape_attr(&target)
         ));
         relationships.push((embed_rid.clone(), REL_IMAGE_TYPE.to_string(), target));
-        new_anchors.push_str(&drawing_anchor_xml(shape_id, &embed_rid, anchor));
-        shape_id += 1;
+        new_anchors.push_str(&drawing_anchor_xml(
+            first_shape_id + offset,
+            &embed_rid,
+            anchor,
+        ));
     }
 
     // 写回 drawing rels（保留原有条目，仅追加新关系）。

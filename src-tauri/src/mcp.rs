@@ -19,7 +19,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
-use std::io::{ErrorKind, Read, Write};
+use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as AtomicOrdering};
@@ -42,8 +42,6 @@ use crate::documents::page_range::parse_page_range_expression;
 use crate::ingress::{collect_path_argument, is_supported_file, natural_compare};
 use crate::printers;
 
-const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
-const MAX_HTTP_BODY_BYTES: usize = 2 * 1024 * 1024;
 const SORT_FIELDS: [&str; 4] = ["name", "added", "modified", "created"];
 pub const MCP_MIN_PORT: u16 = 1024;
 pub const MCP_MAX_PORT: u16 = 65535;
@@ -517,95 +515,9 @@ pub fn set_mcp_port(port: u16) -> Result<McpStatus, String> {
     Ok(snapshot)
 }
 
-// ---------------------------------------------------------------------------
-// HTTP / JSON-RPC 传输
-// ---------------------------------------------------------------------------
+mod http;
 
-struct HttpRequest {
-    method: String,
-    path: String,
-    body: Vec<u8>,
-}
-
-fn find_header_end(buffer: &[u8]) -> Option<usize> {
-    buffer.windows(4).position(|window| window == b"\r\n\r\n")
-}
-
-fn read_http_request(stream: &mut TcpStream) -> Result<HttpRequest, String> {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
-
-    let mut buffer: Vec<u8> = Vec::new();
-    let mut chunk = [0_u8; 4096];
-    let header_end = loop {
-        let read = stream
-            .read(&mut chunk)
-            .map_err(|error| format!("读取请求失败：{error}"))?;
-        if read == 0 {
-            return Err("连接在请求头结束前关闭".to_string());
-        }
-        buffer.extend_from_slice(&chunk[..read]);
-        if let Some(position) = find_header_end(&buffer) {
-            break position;
-        }
-        if buffer.len() > MAX_HTTP_HEADER_BYTES {
-            return Err("请求头过大".to_string());
-        }
-    };
-
-    let header_text = String::from_utf8_lossy(&buffer[..header_end]).to_string();
-    let mut lines = header_text.split("\r\n");
-    let request_line = lines.next().unwrap_or_default();
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next().unwrap_or_default().to_uppercase();
-    let raw_target = parts.next().unwrap_or_default();
-    let path = raw_target.split('?').next().unwrap_or_default().to_string();
-
-    let mut content_length: usize = 0;
-    for line in lines {
-        if let Some((name, value)) = line.split_once(':') {
-            if name.trim().eq_ignore_ascii_case("content-length") {
-                content_length = value.trim().parse::<usize>().unwrap_or(0);
-            }
-        }
-    }
-    if content_length > MAX_HTTP_BODY_BYTES {
-        return Err("请求体过大".to_string());
-    }
-
-    let body_start = header_end + 4;
-    let mut body = buffer[body_start..].to_vec();
-    while body.len() < content_length {
-        let read = stream
-            .read(&mut chunk)
-            .map_err(|error| format!("读取请求体失败：{error}"))?;
-        if read == 0 {
-            break;
-        }
-        body.extend_from_slice(&chunk[..read]);
-    }
-    body.truncate(body.len().min(content_length));
-
-    Ok(HttpRequest { method, path, body })
-}
-
-fn write_response(
-    stream: &mut TcpStream,
-    status: u16,
-    reason: &str,
-    body: Option<&str>,
-) -> std::io::Result<()> {
-    let payload = body.unwrap_or("");
-    let header = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        payload.len()
-    );
-    stream.write_all(header.as_bytes())?;
-    if !payload.is_empty() {
-        stream.write_all(payload.as_bytes())?;
-    }
-    stream.flush()
-}
+use http::{read_http_request, write_response};
 
 fn handle_connection(mut stream: TcpStream, app: AppHandle) -> Result<(), String> {
     let request = match read_http_request(&mut stream) {
@@ -756,9 +668,7 @@ where
         other => Err((-32601, format!("未知方法：{other}"))),
     };
 
-    if id.is_none() {
-        return None;
-    }
+    id.as_ref()?;
     let id = id.unwrap_or(Value::Null);
     Some(match outcome {
         Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
@@ -1463,23 +1373,23 @@ fn state_label(state: &PrinterOperationalState) -> &'static str {
 fn validate_printer_and_settings(
     printer: &SystemPrinter,
     settings: &SettingsPlan,
-    mut issues: &mut Vec<PlanIssue>,
+    issues: &mut Vec<PlanIssue>,
 ) {
     match printer.state {
         PrinterOperationalState::Offline => push_issue(
-            &mut issues,
+            issues,
             "blocking",
             None,
             format!("打印机「{}」当前离线，无法打印", printer.name),
         ),
         PrinterOperationalState::Error => push_issue(
-            &mut issues,
+            issues,
             "blocking",
             None,
             format!("打印机「{}」处于错误状态，无法打印", printer.name),
         ),
         PrinterOperationalState::Unknown => push_issue(
-            &mut issues,
+            issues,
             "warning",
             None,
             format!("打印机「{}」状态未知，执行时可能失败", printer.name),
@@ -1489,7 +1399,7 @@ fn validate_printer_and_settings(
 
     if let Some(error) = &printer.error {
         push_issue(
-            &mut issues,
+            issues,
             "warning",
             None,
             format!("打印机驱动上报错误信息：{error}"),
@@ -1499,13 +1409,13 @@ fn validate_printer_and_settings(
     if settings.color_mode == "color" {
         match printer.color.support {
             CapabilitySupport::Unsupported => push_issue(
-                &mut issues,
+                issues,
                 "blocking",
                 None,
                 "当前打印机不支持彩色，已阻止静默降级；请把 settings.colorMode 改为 monochrome",
             ),
             CapabilitySupport::Unknown => push_issue(
-                &mut issues,
+                issues,
                 "warning",
                 None,
                 "打印机未报告彩色能力（未知），执行时以驱动行为为准",
@@ -1517,13 +1427,13 @@ fn validate_printer_and_settings(
     if settings.sides_mode == "duplex" {
         match printer.duplex.support {
             CapabilitySupport::Unsupported => push_issue(
-                &mut issues,
+                issues,
                 "blocking",
                 None,
                 "当前打印机不支持双面，已阻止静默降级；请把 settings.sidesMode 改为 simplex",
             ),
             CapabilitySupport::Unknown => push_issue(
-                &mut issues,
+                issues,
                 "warning",
                 None,
                 "打印机未报告双面能力（未知），执行时以驱动行为为准",
@@ -1549,7 +1459,7 @@ fn validate_printer_and_settings(
                     .join("、")
             };
             push_issue(
-                &mut issues,
+                issues,
                 "blocking",
                 None,
                 format!("当前打印机没有编号 {code} 的纸盒（可选：{available}）"),
@@ -1559,7 +1469,7 @@ fn validate_printer_and_settings(
 
     if settings.page_range_mode == "all" && !settings.page_range_expression.is_empty() {
         push_issue(
-            &mut issues,
+            issues,
             "info",
             None,
             "pageRangeMode=all，pageRangeExpression 被忽略",
@@ -1571,13 +1481,13 @@ fn validate_per_item(
     ordered: &[Candidate],
     settings: &SettingsPlan,
     probed: &[(String, String, bool, Result<DocumentProbeResult, String>)],
-    mut issues: &mut Vec<PlanIssue>,
+    issues: &mut Vec<PlanIssue>,
 ) {
     let custom_range = settings.page_range_mode == "custom";
     if custom_range {
         if settings.page_range_expression.is_empty() {
             push_issue(
-                &mut issues,
+                issues,
                 "blocking",
                 None,
                 "pageRangeMode=custom 但 pageRangeExpression 为空，请提供类似 1,3,5-8 的页码表达式",
@@ -1586,7 +1496,7 @@ fn validate_per_item(
             parse_page_range_expression(&settings.page_range_expression, None)
         {
             push_issue(
-                &mut issues,
+                issues,
                 "blocking",
                 None,
                 format!("页码范围表达式无效：{error}"),
@@ -1599,7 +1509,7 @@ fn validate_per_item(
     let has_excel = probed.iter().any(|(kind, _, _, _)| kind == "excel");
     if excel_custom && !has_excel {
         push_issue(
-            &mut issues,
+            issues,
             "warning",
             None,
             "已指定 excelScaleMode/excelOrientation，但本次没有 Excel 文件，这些选项不会生效",
@@ -1610,14 +1520,14 @@ fn validate_per_item(
     if settings.ppt_layout == "twoPerPage" {
         if !has_powerpoint {
             push_issue(
-                &mut issues,
+                issues,
                 "warning",
                 None,
                 "已指定 pptLayout=twoPerPage，但本次没有 PowerPoint 文件，该选项不会生效",
             );
         } else {
             push_issue(
-                &mut issues,
+                issues,
                 "info",
                 None,
                 "PowerPoint 讲义版面（twoPerPage，每页 2 张）固定使用「适合页面」缩放，pageScaleMode 对该文件不生效",
@@ -1631,7 +1541,7 @@ fn validate_per_item(
             Err(error) => {
                 if crate::documents::pdf_load::is_password_error(error) {
                     push_issue(
-                        &mut issues,
+                        issues,
                         "blocking",
                         Some(path),
                         format!(
@@ -1640,7 +1550,7 @@ fn validate_per_item(
                     );
                 } else {
                     push_issue(
-                        &mut issues,
+                        issues,
                         "warning",
                         Some(path),
                         format!("「{file_label}」文档信息探测失败：{error}（页数标记为未知）"),
@@ -1651,14 +1561,14 @@ fn validate_per_item(
                 if custom_range {
                     if kind == "image" {
                         push_issue(
-                            &mut issues,
+                            issues,
                             "blocking",
                             Some(path),
                             format!("「{file_label}」是图片，图片不支持自定义页码范围，请使用 pageRangeMode=all"),
                         );
                     } else if result.page_range_supported == Some(false) {
                         push_issue(
-                            &mut issues,
+                            issues,
                             "blocking",
                             Some(path),
                             format!(
@@ -1671,7 +1581,7 @@ fn validate_per_item(
                             result.page_count,
                         ) {
                             push_issue(
-                                &mut issues,
+                                issues,
                                 "blocking",
                                 Some(path),
                                 format!("「{file_label}」页码范围无效：{error}"),
@@ -1680,7 +1590,7 @@ fn validate_per_item(
                     }
                 } else if result.page_range_supported == Some(false) {
                     push_issue(
-                        &mut issues,
+                        issues,
                         "info",
                         Some(path),
                         format!("「{file_label}」仅能读取页数，不能按自定义页码打印（当前使用全部页，不受影响）"),
@@ -1695,6 +1605,7 @@ fn escape_markdown_cell(value: &str) -> String {
     value.replace('|', "\\|").replace('\n', " ")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_preview_markdown(
     plan_id: &str,
     token: &str,

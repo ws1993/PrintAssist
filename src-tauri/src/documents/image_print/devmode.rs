@@ -101,6 +101,7 @@ pub(super) fn query_devmode(
 
 /// Clone base DEVMODE, apply content-matched orientation, duplex, color and paper source,
 /// then let the driver validate/merge via DocumentPropertiesW(DM_IN_BUFFER | DM_OUT_BUFFER).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn prepare_page_devmode(
     printer_handle: HANDLE,
     printer_wide: &[u16],

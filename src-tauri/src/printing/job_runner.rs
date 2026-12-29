@@ -283,12 +283,21 @@ fn print_office_via_pdf(
     let paper_source = item.settings.paper_source;
     let copies = item.settings.copies.max(1);
 
+    let pdf_started_at = std::time::Instant::now();
     let pdf_path =
         get_or_convert_office_pdf(path, kind, excel_options).map_err(|convert_error| {
             // 关联程序（Shell printto）不接收本应用的 DEVMODE：颜色、双面、纸盒与缩放
             // 都无法保证。转换失败时明确报错，不再静默回退到关联程序。
             format!("{reason}；Office 转 PDF 失败：{convert_error}")
         })?;
+    crate::logging::info(
+        "print",
+        &format!(
+            "print-office-pdf ms={} path={}",
+            pdf_started_at.elapsed().as_millis(),
+            path.display()
+        ),
+    );
 
     let selected_pages = if custom_range {
         Some(parse_page_range_expression(

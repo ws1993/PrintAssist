@@ -146,8 +146,18 @@ pub fn mcp_tool_definitions() -> Vec<Value> {
     ]
 }
 
-/// 文档类型描述：(kind, 中文名, 扩展名, 可预览, 支持自定义页码范围, 说明)。
-pub const DOCUMENT_KINDS: &[(&str, &str, &[&str], bool, bool, &str)] = &[
+/// 文档类型条目：(kind, 中文名, 扩展名, 可预览, 支持自定义页码范围, 说明)。
+pub type DocumentKindSpec = (
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+    bool,
+    bool,
+    &'static str,
+);
+
+/// 文档类型描述。
+pub const DOCUMENT_KINDS: &[DocumentKindSpec] = &[
     (
         "pdf",
         "PDF",

@@ -56,6 +56,7 @@ pub fn print_image_to_printer(
 /// The rendered pixels already have their final visual orientation. The
 /// DEVMODE only selects the matching printer coordinate system; paper size and
 /// dimensions remain owned by the printer driver.
+#[allow(clippy::too_many_arguments)]
 pub fn print_decoded_pages(
     pages: &[DecodedImage],
     printer_name: &str,
@@ -93,6 +94,7 @@ pub fn print_decoded_pages(
 ///
 /// Peak bitmap memory stays bounded to 1 page (or 2 pages in handout mode),
 /// turning multi-GB 100+ page PDF allocations into ~35–70 MB constant memory.
+#[allow(clippy::too_many_arguments)]
 pub fn print_page_stream<'a, F>(
     total_pages: usize,
     mut fetch_page: F,
@@ -152,6 +154,7 @@ where
     Ok(group)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn print_page_stream_once<'a, F>(
     total_pages: usize,
     fetch_page: &mut F,
