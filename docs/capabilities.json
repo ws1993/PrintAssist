@@ -3,7 +3,7 @@
     "name": "PrintAssist",
     "platform": "windows",
     "productName": "打印助手",
-    "version": "1.2.0"
+    "version": "1.2.1"
   },
   "background": {
     "closeToTray": true,
